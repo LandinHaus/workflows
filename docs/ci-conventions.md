@@ -29,7 +29,7 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 - `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, edited, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). `edited` reruns the title check after a title change. Steps that need a pull request skip on the other events and their job still reports.
 - The weekly run lets CodeQL apply new queries and zizmor's online audits report new advisories for pinned actions on code that did not change. GitHub turns a schedule off in a public repository after 60 days without activity (https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - Every workflow starts with `permissions: {}` and grants per job what that job needs. A called workflow can only lower the permissions its caller grants, so the caller grants the union the called jobs need (the table in the README).
-- Every job sets `timeout-minutes` (gates 5, CodeQL 30, weekly release 120).
+- Every job sets `timeout-minutes` (gates 5, CodeQL 30, npm publish 20, weekly release 120).
 - Pull request runs cancel superseded runs; runs on `main` never cancel: `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`.
 - `actions/checkout` runs with `persist-credentials: false`.
 - Secrets are passed by name (`secrets: app-private-key: ...`); `secrets: inherit` does not cross owners.
@@ -75,6 +75,14 @@ A repository with compiled code calls `codeql.yml` twice: once with `build-mode:
 
 `release-weekly.yml`: input `app-client-id` (empty fails the job), input `release-workflow` (default `release.yml`), secret `app-private-key`.
 
+`publish-npm.yml`:
+
+| Input | Default | Use |
+|---|---|---|
+| `tag` | required | release tag to check out and publish |
+| `node-version` | `24` | Node.js for `setup-node`; trusted publishing needs Node 22.14.0 or later and npm 11.5.1 or later, and the job fails on an older npm |
+| `build-command` | empty | shell command that builds the packages after install; empty runs no build |
+
 `pin-auto-merge.yml`: no inputs.
 
 `ready-auto-merge.yml`: input `app-client-id` (empty fails a pull request run), input `merge-queue` (default `true`; `false` for a repository owned by a user account), secret `app-private-key`.
@@ -103,12 +111,21 @@ Merge settings, set by the owner once per repository, by hand until infrastructu
 4. Once the template is copied, read back: `gh workflow run ready-auto-merge.yml -R <owner>/<repo>`; the job `settings` passes or names each drift.
 
 
+## Publishing to npm
+
+`publish-npm.yml` publishes with provenance through npm trusted publishing (https://docs.npmjs.com/trusted-publishers): no npm token, no secret. The calling job grants `contents: read` and `id-token: write`, and the called workflow needs both. `templates/release-npm.yml` is a `release.yml` that calls it after release-please created a release.
+
+- Install runs with `--ignore-scripts`, and so does the publish: scripts such as `prepack` do not run, so what a package needs before it is packed belongs in `build-command`. The job runs repository code (install, build) while it holds the OIDC token.
+- A `pnpm-lock.yaml` selects pnpm (the version from `packageManager`) and `pnpm publish -r`, which skips every version that is already on npm. Without it the job publishes the single root package with `npm publish` and skips it when its version is already on npm, so a re-run after a failure publishes only what is missing. npm workspaces are not published.
+- npm checks the filename of the calling workflow, not of `publish-npm.yml`. The trusted publisher of each package (npmjs.com, package settings, Trusted Publisher, GitHub Actions) names the organization, the repository and the caller's file (`release.yml`), leaves the environment empty and allows `npm publish`. Provenance needs a public repository and a public package.
+- First publish of a new package: set its trusted publisher before the first release, and publish within 2 days (an unused trusted publisher expires). A publish that fails because the trusted publisher is missing or does not match (`ENEEDAUTH`) is fixed by setting it and re-running the failed job of the release run. npm adds a trusted publisher only to a package that exists (https://docs.npmjs.com/cli/v11/commands/npm-trust); a name that is not on npm yet needs its first version from the owner first (`npm stage publish` creates a new package, https://docs.npmjs.com/cli/v11/commands/npm-stage).
+
 ## Allowlist
 
 An owner or repository with the Actions policy `selected` and SHA pinning required allows GitHub-owned actions and names:
 
 - `LandinHaus/workflows/.github/workflows/*@*` (one entry for every shared workflow; whether the wildcard matches a workflow path is not yet tested). Needed only by owners other than LandinHaus: a repository of the LandinHaus organization with the `selected` policy already allows workflows of its own owner (run 41813931310).
-- the third-party actions used inside the shared workflows: `zizmorcore/zizmor-action@*`, `crate-ci/typos@*`, `amannn/action-semantic-pull-request@*`, `dependabot/fetch-metadata@*`
+- the third-party actions used inside the shared workflows: `zizmorcore/zizmor-action@*`, `crate-ci/typos@*`, `amannn/action-semantic-pull-request@*`, `dependabot/fetch-metadata@*`, `pnpm/action-setup@*`
 - the third-party actions of the templates the repository uses: `re-actors/alls-green@*`, `googleapis/release-please-action@*`, `ossf/scorecard-action@*`, and `dorny/paths-filter@*` where an area filter runs
 
 ## Checklist for a new public repository

@@ -1,0 +1,91 @@
+name: Publish npm
+
+# Reusable: publishes the npm packages of a release tag with provenance, through npm trusted publishing (OIDC, no npm
+# token or secret). It checks out `tag`, installs, runs the build command and publishes; a repository with a
+# `pnpm-lock.yaml` publishes with `pnpm publish -r`, which skips every version that is already on npm, any other one
+# publishes its single root package and skips it when its version is already on npm. A re-run after a failure
+# therefore publishes only what is missing.
+# The caller grants `contents: read` and `id-token: write` to the calling job (a called workflow can only lower the
+# permissions of its caller), runs it after the release exists (for example after release-please) and passes the
+# release tag. npm checks the filename of the CALLING workflow, so the trusted publisher of each package on npmjs.com
+# names the caller's file (for example `release.yml`), not this one, and leaves the environment empty.
+# The repository's own code (install, build) runs in this job while it holds the OIDC token: install scripts are
+# switched off, the build command is the caller's. Publish scripts (prepack, prepublishOnly) do not run either, so
+# anything a package needs before it is packed belongs in the build command.
+# A package must exist on npm before its trusted publisher can be set, see docs/ci-conventions.md.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+        description: Git tag of the release to check out and publish, for example v1.2.3.
+      node-version:
+        type: string
+        default: '24'
+        description: Node.js version for setup-node. Trusted publishing needs Node 22.14 or later and npm 11.5.1 or later; the job fails when the npm of this version is older.
+      build-command:
+        type: string
+        default: ''
+        description: Shell command that builds the packages after install, for example pnpm run build. Empty runs no build.
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      # pnpm reads the version from the `packageManager` field of package.json
+      - if: ${{ hashFiles('pnpm-lock.yaml') != '' }}
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: npm supports trusted publishing
+        run: |
+          found=$(npm --version)
+          if [ "$(printf '%s\n' 11.5.1 "$found" | sort -V | head -n 1)" != 11.5.1 ]; then
+            echo "::error::npm $found is older than 11.5.1, which trusted publishing needs (with Node 22.14 or later). Pass a newer node-version."
+            exit 1
+          fi
+      - name: Install
+        env:
+          USE_PNPM: ${{ hashFiles('pnpm-lock.yaml') != '' }}
+        run: |
+          if [ "$USE_PNPM" = true ]; then pnpm install --frozen-lockfile --ignore-scripts; else npm ci --ignore-scripts; fi
+      - name: Build
+        if: ${{ inputs.build-command != '' }}
+        env:
+          BUILD_COMMAND: ${{ inputs.build-command }}
+        run: bash -e -c "$BUILD_COMMAND"
+      - name: Publish with provenance
+        env:
+          USE_PNPM: ${{ hashFiles('pnpm-lock.yaml') != '' }}
+        run: |
+          set -eu
+          if [ "$USE_PNPM" = true ]; then
+            pnpm publish -r --provenance --access public --no-git-checks --ignore-scripts
+            exit 0
+          fi
+          spec=$(node -p "const p = require('./package.json'); p.name + '@' + p.version")
+          rc=0
+          found=$(npm view "$spec" version 2>"$RUNNER_TEMP/npm-view.err") || rc=$?
+          if [ "$rc" -ne 0 ] && ! grep -q 'code E404' "$RUNNER_TEMP/npm-view.err"; then
+            cat "$RUNNER_TEMP/npm-view.err" >&2
+            exit 1
+          fi
+          if [ "$rc" -eq 0 ] && [ -n "$found" ]; then
+            echo "$spec is already on npm: skipped"
+            exit 0
+          fi
+          npm publish --provenance --access public --ignore-scripts
