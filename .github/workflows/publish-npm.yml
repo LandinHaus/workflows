@@ -11,7 +11,9 @@ name: Publish npm
 # names the caller's file (for example `release.yml`), not this one, and leaves the environment empty.
 # The repository's own code (install, build) runs in this job while it holds the OIDC token: install scripts are
 # switched off, the build command is the caller's. Publish scripts (prepack, prepublishOnly) do not run either, so
-# anything a package needs before it is packed belongs in the build command.
+# anything a package needs before it is packed belongs in the build command. Prerelease versions are not supported (npm
+# refuses them without a dist-tag). npm records the commit of the run that publishes as the provenance source, so the
+# caller calls this workflow in the run that created the release.
 # A package must exist on npm before its trusted publisher can be set, see docs/ci-conventions.md.
 on:
   workflow_call:
@@ -23,7 +25,7 @@ on:
       node-version:
         type: string
         default: '24'
-        description: Node.js version for setup-node. Trusted publishing needs Node 22.14 or later and npm 11.5.1 or later; the job fails when the npm of this version is older.
+        description: Node.js version for setup-node. Trusted publishing needs npm 11.5.1 or later, which Node 24 and later bring (Node 22 ships npm 10); the job fails when the npm of this version is older.
       build-command:
         type: string
         default: ''
@@ -55,7 +57,7 @@ jobs:
         run: |
           found=$(npm --version)
           if [ "$(printf '%s\n' 11.5.1 "$found" | sort -V | head -n 1)" != 11.5.1 ]; then
-            echo "::error::npm $found is older than 11.5.1, which trusted publishing needs (with Node 22.14 or later). Pass a newer node-version."
+            echo "::error::npm $found is older than 11.5.1, which trusted publishing needs. Pass node-version 24 or later."
             exit 1
           fi
       - name: Install

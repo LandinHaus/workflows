@@ -80,7 +80,7 @@ A repository with compiled code calls `codeql.yml` twice: once with `build-mode:
 | Input | Default | Use |
 |---|---|---|
 | `tag` | required | release tag to check out and publish |
-| `node-version` | `24` | Node.js for `setup-node`; trusted publishing needs Node 22.14.0 or later and npm 11.5.1 or later, and the job fails on an older npm |
+| `node-version` | `24` | Node.js for `setup-node`; trusted publishing needs npm 11.5.1 or later, which Node 24 and later bring (Node 22 ships npm 10); the job fails on an older npm |
 | `build-command` | empty | shell command that builds the packages after install; empty runs no build |
 
 `pin-auto-merge.yml`: no inputs.
@@ -116,9 +116,10 @@ Merge settings, set by the owner once per repository, by hand until infrastructu
 `publish-npm.yml` publishes with provenance through npm trusted publishing (https://docs.npmjs.com/trusted-publishers): no npm token, no secret. The calling job grants `contents: read` and `id-token: write`, and the called workflow needs both. `templates/release-npm.yml` is a `release.yml` that calls it after release-please created a release.
 
 - Install runs with `--ignore-scripts`, and so does the publish: scripts such as `prepack` do not run, so what a package needs before it is packed belongs in `build-command`. The job runs repository code (install, build) while it holds the OIDC token.
-- A `pnpm-lock.yaml` selects pnpm (the version from `packageManager`) and `pnpm publish -r`, which skips every version that is already on npm. Without it the job publishes the single root package with `npm publish` and skips it when its version is already on npm, so a re-run after a failure publishes only what is missing. npm workspaces are not published.
+- A `pnpm-lock.yaml` selects pnpm (the version from `packageManager`) and `pnpm publish -r`, which skips every version that is already on npm. Without it the job publishes the single root package with `npm publish` and skips it when its version is already on npm, so a re-run after a failure publishes only what is missing. npm workspaces are not published, and neither are prerelease versions (npm refuses them without a dist-tag).
+- Call it in the run that created the release (the template does): the provenance names the commit of the run that publishes, and the job builds the tag it is given.
 - npm checks the filename of the calling workflow, not of `publish-npm.yml`. The trusted publisher of each package (npmjs.com, package settings, Trusted Publisher, GitHub Actions) names the organization, the repository and the caller's file (`release.yml`), leaves the environment empty and allows `npm publish`. Provenance needs a public repository and a public package.
-- First publish of a new package: set its trusted publisher before the first release, and publish within 2 days (an unused trusted publisher expires). A publish that fails because the trusted publisher is missing or does not match (`ENEEDAUTH`) is fixed by setting it and re-running the failed job of the release run. npm adds a trusted publisher only to a package that exists (https://docs.npmjs.com/cli/v11/commands/npm-trust); a name that is not on npm yet needs its first version from the owner first (`npm stage publish` creates a new package, https://docs.npmjs.com/cli/v11/commands/npm-stage).
+- First publish of a new package: set its trusted publisher before the first release, and publish within 2 days (an unused trusted publisher expires). A publish that fails with an authentication error because the trusted publisher is missing or does not match is fixed by setting it and re-running the failed job of the release run. npm adds a trusted publisher only to a package that exists (https://docs.npmjs.com/cli/v11/commands/npm-trust); a name that is not on npm yet needs its first version from the owner first (`npm stage publish` creates a new package, https://docs.npmjs.com/cli/v11/commands/npm-stage).
 
 ## Allowlist
 
