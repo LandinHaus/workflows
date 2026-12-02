@@ -1,4 +1,7 @@
-# workflows
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/LandinHaus/brand/main/workflows/workflows-dark.svg">
+  <img src="https://raw.githubusercontent.com/LandinHaus/brand/main/workflows/workflows-light.svg" width="360" alt="workflows">
+</picture>
 
 Shared GitHub Actions workflows that give a repository its pull-request gates, CodeQL scanning, a weekly release merge and automatic merging of its own pin updates. A repository calls them by full commit SHA from an immutable release, so a CI change is made once here and reaches every caller as a Dependabot pull request.
 
