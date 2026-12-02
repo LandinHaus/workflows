@@ -1,0 +1,57 @@
+name: Release
+
+# Copy to .github/workflows/release.yml INSTEAD of templates/release.yml, with release-please-config.json and
+# .release-please-manifest.json. After release-please creates a release, `publish` publishes the npm packages of its tag
+# with provenance (trusted publishing, no npm token). The trusted publisher of each package on npmjs.com names this
+# file, release.yml, with the environment left empty and `npm publish` allowed. The first release of a new package
+# needs that setting first (docs/ci-conventions.md, section Publishing to npm).
+# Works for one package and for several in one release-please config: the step `tag` takes the tag of any released
+# path (all tags of one release point at the same commit) and `pnpm publish -r` publishes every package that is not on
+# npm yet. Keep the call in this workflow: the provenance names the commit of the run that publishes.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: write, pull-requests: write, issues: write }
+    outputs:
+      released: ${{ steps.release.outputs.releases_created }}
+      tag: ${{ steps.tag.outputs.name }}
+    steps:
+      - id: app-token
+        if: ${{ vars.RELEASE_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+      - id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
+      # `tag_name` for the root package, `<path>--tag_name` for every other path
+      - id: tag
+        if: ${{ steps.release.outputs.releases_created == 'true' }}
+        env:
+          OUTPUTS: ${{ toJSON(steps.release.outputs) }}
+        run: |
+          name=$(jq -r '[to_entries[] | select(.key | endswith("tag_name")) | .value][0] // empty' <<< "$OUTPUTS")
+          [ -n "$name" ] || { echo "::error::release-please reported a release but no tag"; exit 1; }
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+  publish:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.released == 'true' }}
+    permissions: { contents: read, id-token: write }
+    uses: LandinHaus/workflows/.github/workflows/publish-npm.yml@<release-sha> # <version>
+    with:
+      tag: ${{ needs.release-please.outputs.tag }}
+      build-command: pnpm run build # empty: no build
