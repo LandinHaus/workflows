@@ -137,7 +137,7 @@ An owner or repository with the Actions policy `selected` and SHA pinning requir
    - immutable releases on: `gh api -X PUT repos/<owner>/<repo>/immutable-releases`, check with `gh api repos/<owner>/<repo>/immutable-releases`
    - CodeQL default setup off: `gh api -X PATCH repos/<owner>/<repo>/code-scanning/default-setup -f state=not-configured`, check with `gh api repos/<owner>/<repo>/code-scanning/default-setup --jq .state`
 3. Copy the templates, except `pin-auto-merge.yml` and `ready-auto-merge.yml`, and set the release SHA (section Pins and versions). Add `_typos.toml` with `[default] locale = "en-us"` for US spelling.
-4. A repository that releases: set the variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY` of its owner's release GitHub App, and add `release-please-config.json` and `.release-please-manifest.json`.
+4. A repository that releases: create the environment `release` with deployment branch `main` only, set in it the variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY` of its owner's release GitHub App (the release-please job of `templates/release.yml` and `templates/release-npm.yml` runs in it), and add `release-please-config.json` and `.release-please-manifest.json`.
 5. Open the first pull request. Once `check` has reported, the ruleset that requires it is applied (step 1 again if it was held back). Then copy `pin-auto-merge.yml`, set the merge settings (section Ready auto-merge) and copy `ready-auto-merge.yml`.
 
 ## Private repositories

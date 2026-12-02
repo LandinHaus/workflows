@@ -14,6 +14,8 @@ concurrency:
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    # The App's private key is a secret of this environment, which only main may deploy to.
+    environment: release
     timeout-minutes: 10
     permissions: { contents: write, pull-requests: write, issues: write }
     steps:
