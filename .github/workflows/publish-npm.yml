@@ -8,7 +8,9 @@ name: Publish npm
 # The caller grants `contents: read` and `id-token: write` to the calling job (a called workflow can only lower the
 # permissions of its caller), runs it after the release exists (for example after release-please) and passes the
 # release tag. npm checks the filename of the CALLING workflow, so the trusted publisher of each package on npmjs.com
-# names the caller's file (for example `release.yml`), not this one, and leaves the environment empty.
+# names the caller's file (for example `release.yml`), not this one, and the environment passed as `environment` (empty
+# when none is passed). A trusted publisher has no branch field: a caller limits publishing to its default branch with
+# an environment whose deployment branch policy allows only that branch, see docs/ci-conventions.md.
 # The repository's own code (install, build) runs in this job while it holds the OIDC token: install scripts are
 # switched off, the build command is the caller's. Publish scripts (prepack, prepublishOnly) do not run either, so
 # anything a package needs before it is packed belongs in the build command. Prerelease versions are not supported (npm
@@ -30,12 +32,20 @@ on:
         type: string
         default: ''
         description: Shell command that builds the packages after install, for example pnpm run build. Empty runs no build.
+      environment:
+        type: string
+        default: ''
+        description: >-
+          GitHub environment the publish job runs in, for example npm, whose deployment branch policy limits the branches
+          that can publish; the trusted publisher names the same environment. Empty runs the job in no environment.
 
 permissions: {}
 
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # An empty name runs the job in no environment: same OIDC claims as without the key, no deployment (run 47076589823).
+    environment: ${{ inputs.environment }}
     timeout-minutes: 20
     permissions:
       contents: read
