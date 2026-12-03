@@ -103,7 +103,7 @@ A repository with compiled code calls `codeql.yml` twice: once with `build-mode:
 - Auto-merge waits only for what the rules require. A review bot comment that arrives after `check` is green and the conversations are resolved does not hold the merge.
 - Every run first checks the merge settings below and turns nothing on when one drifts; the template also runs it every Monday and by hand, so drift shows as a failed run.
 
-Merge settings, set by the owner once per repository, by hand until infrastructure code sets them (the job token cannot change settings or rulesets):
+Merge settings, set by the owner once per repository, by hand (the job token cannot change settings or rulesets):
 
 1. "Allow auto-merge" on: `gh api -X PATCH repos/<owner>/<repo> -F allow_auto_merge=true`.
 2. In the ruleset of the default branch: "Require a pull request before merging" with "Require conversation resolution before merging"; "Require status checks to pass" with `check` (source GitHub Actions); "Require merge queue" with the merge method squash. GitHub offers the merge queue only in a public repository owned by an organization; a repository owned by a user account leaves it out and calls the workflow with `merge-queue: false`.
@@ -131,18 +131,23 @@ An owner or repository with the Actions policy `selected` and SHA pinning requir
 
 ## Checklist for a new public repository
 
-1. Add it to the repository list of its owner in `LandinHaus/iac`, run `tofu plan`, read it, apply. This sets the merge settings, the Actions policy and allowlist, the workflow token defaults and the ruleset.
-2. Set the three fields the provider cannot set, and read each back:
+1. Set the repository settings by hand, and read each back:
+   - merge settings, squash only: `gh api -X PATCH repos/<owner>/<repo> -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false -F delete_branch_on_merge=true -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=BLANK`, check with `gh api repos/<owner>/<repo> --jq '{allow_squash_merge,allow_merge_commit,allow_rebase_merge,delete_branch_on_merge,squash_merge_commit_title,squash_merge_commit_message}'`
+   - Actions policy `selected` with SHA pinning required: `gh api -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=true -f allowed_actions=selected -F sha_pinning_required=true`, check with `gh api repos/<owner>/<repo>/actions/permissions`
+   - allowlist (section Allowlist), after the policy: `gh api -X PUT repos/<owner>/<repo>/actions/permissions/selected-actions -F github_owned_allowed=true -f 'patterns_allowed[]=re-actors/alls-green@*'`, one `-f 'patterns_allowed[]=<entry>'` per entry, check with `gh api repos/<owner>/<repo>/actions/permissions/selected-actions`. GitHub answers `409 Conflict` while the policy is not `selected`, and in a repository whose organization sets the allowlist itself; set it there with the same call on `orgs/<org>/actions/permissions/selected-actions`.
+   - workflow token defaults, read only and no approvals: `gh api -X PUT repos/<owner>/<repo>/actions/permissions/workflow -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false`, check with `gh api repos/<owner>/<repo>/actions/permissions/workflow`
+   - fork pull request approval for first-time contributors: `gh api -X PUT repos/<owner>/<repo>/actions/permissions/fork-pr-contributor-approval -f approval_policy=first_time_contributors`, check with `gh api repos/<owner>/<repo>/actions/permissions/fork-pr-contributor-approval --jq .approval_policy`
+2. Set the three security fields, and read each back:
    - private vulnerability reporting on: `gh api -X PUT repos/<owner>/<repo>/private-vulnerability-reporting`, check with `gh api repos/<owner>/<repo>/private-vulnerability-reporting`
    - immutable releases on: `gh api -X PUT repos/<owner>/<repo>/immutable-releases`, check with `gh api repos/<owner>/<repo>/immutable-releases`
    - CodeQL default setup off: `gh api -X PATCH repos/<owner>/<repo>/code-scanning/default-setup -f state=not-configured`, check with `gh api repos/<owner>/<repo>/code-scanning/default-setup --jq .state`
 3. Copy the templates, except `pin-auto-merge.yml` and `ready-auto-merge.yml`, and set the release SHA (section Pins and versions). Add `_typos.toml` with `[default] locale = "en-us"` for US spelling.
 4. A repository that releases: create the environment `release` with deployment branch `main` only, set in it the variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY` of its owner's release GitHub App (the release-please job of `templates/release.yml` and `templates/release-npm.yml` runs in it), and add `release-please-config.json` and `.release-please-manifest.json`.
-5. Open the first pull request. Once `check` has reported, the ruleset that requires it is applied (step 1 again if it was held back). Then copy `pin-auto-merge.yml`, set the merge settings (section Ready auto-merge) and copy `ready-auto-merge.yml`.
+5. Open the first pull request. Once `check` has reported, add the ruleset of the default branch in the repository's settings (Rules, Rulesets): restrict deletions, block force pushes, require linear history and signed commits, require a pull request with squash as the only merge method and conversation resolution, require the status check `check` (source GitHub Actions) and require code scanning results from CodeQL. Check with `gh api repos/<owner>/<repo>/rules/branches/main --jq '[.[].type]'`, which lists `deletion`, `non_fast_forward`, `required_linear_history`, `required_signatures`, `pull_request`, `required_status_checks` and `code_scanning`. Then copy `pin-auto-merge.yml`, set the merge settings (section Ready auto-merge) and copy `ready-auto-merge.yml`.
 
 ## Private repositories
 
-Private repositories are set by hand from the same checklist and are never named in `LandinHaus/iac`. On GitHub Free a private repository has no rulesets, so CI reports and cannot block a merge, and CodeQL, dependency review and secret scanning do not run. A private repository differs from the templates in two places:
+Private repositories are set from the same checklist. On GitHub Free a private repository has no rulesets, so CI reports and cannot block a merge, and CodeQL, dependency review and secret scanning do not run. A private repository differs from the templates in two places:
 
 - `ci.yml` calls `gates.yml` with `dependency-review: false` and has no `codeql` job: without GitHub Code Security, dependency review fails its job and the CodeQL upload fails, so `check` would stay red.
 - No `pin-auto-merge.yml` or `ready-auto-merge.yml`: without a ruleset there is no required check for auto-merge to wait for.
@@ -161,7 +166,7 @@ Each private repository writes this deviation down with its substitute gates:
 
 ## What agents must not change
 
-Agent tokens carry no Workflows permission: an agent cannot push a change under `.github/workflows/`, and only the owner changes workflow files and the files they run. Agents do not change rulesets, the Actions policy, the allowlist or repository settings; those change through `LandinHaus/iac`, applied by the owner.
+Agent tokens carry no Workflows permission: an agent cannot push a change under `.github/workflows/`, and only the owner changes workflow files and the files they run. Agents do not change rulesets, the Actions policy, the allowlist or repository settings; the owner changes them by the steps of the checklist.
 
 ## Product-side tools the gates assume
 
