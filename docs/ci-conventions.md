@@ -82,6 +82,7 @@ A repository with compiled code calls `codeql.yml` twice: once with `build-mode:
 | `tag` | required | release tag to check out and publish |
 | `node-version` | `24` | Node.js for `setup-node`; trusted publishing needs npm 11.5.1 or later, which Node 24 and later bring (Node 22 ships npm 10); the job fails on an older npm |
 | `build-command` | empty | shell command that builds the packages after install; empty runs no build |
+| `environment` | empty | GitHub environment the publish job runs in, for example `npm`, so its deployment branch policy limits which branches can publish (section Publishing to npm); empty runs the job in no environment |
 
 `pin-auto-merge.yml`: no inputs.
 
@@ -118,7 +119,21 @@ Merge settings, set by the owner once per repository, by hand until infrastructu
 - Install runs with `--ignore-scripts`, and so does the publish: scripts such as `prepack` do not run, so what a package needs before it is packed belongs in `build-command`. The job runs repository code (install, build) while it holds the OIDC token.
 - A `pnpm-lock.yaml` selects pnpm (the version from `packageManager`) and `pnpm publish -r`, which skips every version that is already on npm. Without it the job publishes the single root package with `npm publish` and skips it when its version is already on npm, so a re-run after a failure publishes only what is missing. npm workspaces are not published, and neither are prerelease versions (npm refuses them without a dist-tag).
 - Call it in the run that created the release (the template does): the provenance names the commit of the run that publishes, and the job builds the tag it is given.
-- npm checks the filename of the calling workflow, not of `publish-npm.yml`. The trusted publisher of each package (npmjs.com, package settings, Trusted Publisher, GitHub Actions) names the organization, the repository and the caller's file (`release.yml`), leaves the environment empty and allows `npm publish`. Provenance needs a public repository and a public package.
+- npm checks the filename of the calling workflow, not of `publish-npm.yml`. The trusted publisher of each package (npmjs.com, package settings, Trusted Publisher, GitHub Actions) names the organization, the repository, the caller's file (`release.yml`) and the environment the caller passes as `environment` (empty when it passes none), and allows `npm publish`. Provenance needs a public repository and a public package.
+- A trusted publisher has no branch field (https://docs.npmjs.com/trusted-publishers/): without an environment, a run of the caller's file on any branch can publish. To keep publishing on the default branch, create the environment `npm` with deployment branch `main` only, pass `environment: npm` and name `npm` in the trusted publisher. GitHub then refuses the publish job on any other ref (the branch policy is matched against `GITHUB_REF` of the run), and npm refuses a token from a job outside `npm` (expected from npm's documentation, not yet observed). Create the environment before the first run that passes it: a run that names a missing environment creates it without protection rules (https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+
+  ```yaml
+  publish:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.released == 'true' }}
+    permissions: { contents: read, id-token: write }
+    uses: LandinHaus/workflows/.github/workflows/publish-npm.yml@<release-sha> # <version>
+    with:
+      tag: ${{ needs.release-please.outputs.tag }}
+      build-command: pnpm run build
+      environment: npm
+  ```
+- An empty `environment` runs the job in no environment, as before the input existed: the OIDC token carries the same claims as a job without the key (no `environment` claim, a `sub` with the ref) and no deployment is created (observed in run 47076589823; GitHub's documentation does not say what an empty name does).
 - First publish of a new package: set its trusted publisher before the first release, and publish within 2 days (an unused trusted publisher expires). A publish that fails with an authentication error because the trusted publisher is missing or does not match is fixed by setting it and re-running the failed job of the release run. npm adds a trusted publisher only to a package that exists (https://docs.npmjs.com/cli/v11/commands/npm-trust); a name that is not on npm yet needs its first version from the owner first (`npm stage publish` creates a new package, https://docs.npmjs.com/cli/v11/commands/npm-stage).
 
 ## Allowlist
