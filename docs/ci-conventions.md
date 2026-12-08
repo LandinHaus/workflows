@@ -29,11 +29,10 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 - `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, edited, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). `edited` reruns the title check after a title change. Steps that need a pull request skip on the other events and their job still reports.
 - The weekly run lets CodeQL apply new queries and zizmor's online audits report new advisories for pinned actions on code that did not change. GitHub turns a schedule off in a public repository after 60 days without activity (https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - Every workflow starts with `permissions: {}` and grants per job what that job needs. A called workflow can only lower the permissions its caller grants, so the caller grants the union the called jobs need (the table in the README).
-- Every job sets `timeout-minutes` (gates 5, CodeQL 30, npm publish 20, weekly release 120).
+- Every job sets `timeout-minutes` (gates 5, CodeQL 30, npm publish 20).
 - Pull request runs cancel superseded runs; runs on `main` never cancel: `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`.
 - `actions/checkout` runs with `persist-credentials: false`.
-- Secrets are passed by name (`secrets: app-private-key: ...`); `secrets: inherit` does not cross owners.
-- The weekly release runs `cron: '0 14 * * 1'` with `timezone: Europe/Berlin`. A repository may drop the schedule and run it by hand.
+- Secrets are passed by name; `secrets: inherit` does not cross owners.
 
 ## Pins and versions
 
@@ -73,8 +72,6 @@ Dependency review and GitHub Actions: dependency review lists an action version 
 
 A repository with compiled code calls `codeql.yml` twice: once with `build-mode: none` for `actions` and the interpreted languages, once with `languages: '["c-cpp"]'`, `build-mode: manual` and its build command. The C and C++ build with PlatformIO (`build-command: pio run`) is unverified: CodeQL's tracing of the PlatformIO cross-compiler has not been tested.
 
-`release-weekly.yml`: input `app-client-id` (empty fails the job), input `release-workflow` (default `release.yml`), secret `app-private-key`.
-
 `publish-npm.yml`:
 
 | Input | Default | Use |
@@ -85,32 +82,6 @@ A repository with compiled code calls `codeql.yml` twice: once with `build-mode:
 | `environment` | empty | GitHub environment the publish job runs in, for example `npm`, so its deployment branch policy limits which branches can publish (section Publishing to npm); empty runs the job in no environment |
 
 `pin-auto-merge.yml`: no inputs.
-
-`ready-auto-merge.yml`: input `app-client-id` (empty fails a pull request run), input `merge-queue` (default `true`; `false` for a repository owned by a user account), secret `app-private-key`.
-
-## Ready auto-merge
-
-`ready-auto-merge.yml` merges a pull request once it is marked ready for review, `check` is green and every conversation is resolved. The release GitHub App turns on auto-merge, so the merge is expected to start the push workflows on the default branch (not yet observed: the App token enabling auto-merge and merging).
-
-- It acts only on the event `ready_for_review`. A pull request opened as ready is not enrolled; convert it to draft and mark it ready again.
-- It acts only in a public repository and only on a pull request into the default branch, the branch whose settings it checks.
-- It fails when the account that marked the pull request ready has less than write access.
-- It skips a release pull request: a head branch starting with `release-please--` (every release-please branch) or the label `autorelease: pending` (the default release-please label), so a custom label or `skip-labeling` does not let one through. `release-weekly.yml` is separate and does merge the release pull request.
-- It skips a pull request from a fork and one with the label `hold` at the moment it is marked ready; a re-run reads the same moment. To stop a pull request later, turn off auto-merge on it.
-- It pins the head that was marked ready (`expectedHeadOid`): a push between marking ready and the job makes GitHub refuse, and the pull request waits for the owner. Pushes after auto-merge is on keep it on.
-- GitHub refuses auto-merge while the required checks already pass (clean or unstable status, observed in #26; the job's own run counts as a pending check). Without a merge queue, in the states clean, unstable and has-hooks the job merges it (squash), pinned to the same head. A failing check that is not required does not hold that merge, as it would not hold auto-merge. With a merge queue the job turns on auto-merge in every state, which adds the pull request to the queue.
-- GitHub starts no pull request run while there is a merge conflict, so marking such a pull request ready does nothing. Resolve the conflict, convert it to draft and mark it ready again.
-- A pull request whose state changes between the job's query and its mutation fails the job and waits for the owner.
-- Auto-merge waits only for what the rules require. A review bot comment that arrives after `check` is green and the conversations are resolved does not hold the merge.
-- Every run first checks the merge settings below and turns nothing on when one drifts; the template also runs it every Monday and by hand, so drift shows as a failed run.
-
-Merge settings, set by the owner once per repository, by hand (the job token cannot change settings or rulesets):
-
-1. "Allow auto-merge" on: `gh api -X PATCH repos/<owner>/<repo> -F allow_auto_merge=true`.
-2. In the ruleset of the default branch: "Require a pull request before merging" with "Require conversation resolution before merging"; "Require status checks to pass" with `check` (source GitHub Actions); "Require merge queue" with the merge method squash. GitHub offers the merge queue only in a public repository owned by an organization; a repository owned by a user account leaves it out and calls the workflow with `merge-queue: false`.
-3. The release App installed, with the variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY` (Checklist, step 4).
-4. Once the template is copied, read back: `gh workflow run ready-auto-merge.yml -R <owner>/<repo>`; the job `settings` passes or names each drift.
-
 
 ## Publishing to npm
 
@@ -156,16 +127,16 @@ An owner or repository with the Actions policy `selected` and SHA pinning requir
    - private vulnerability reporting on: `gh api -X PUT repos/<owner>/<repo>/private-vulnerability-reporting`, check with `gh api repos/<owner>/<repo>/private-vulnerability-reporting`
    - immutable releases on: `gh api -X PUT repos/<owner>/<repo>/immutable-releases`, check with `gh api repos/<owner>/<repo>/immutable-releases`
    - CodeQL default setup off: `gh api -X PATCH repos/<owner>/<repo>/code-scanning/default-setup -f state=not-configured`, check with `gh api repos/<owner>/<repo>/code-scanning/default-setup --jq .state`
-3. Copy the templates, except `pin-auto-merge.yml` and `ready-auto-merge.yml`, and set the release SHA (section Pins and versions). Add `_typos.toml` with `[default] locale = "en-us"` for US spelling.
+3. Copy the templates, except `pin-auto-merge.yml`, and set the release SHA (section Pins and versions). Add `_typos.toml` with `[default] locale = "en-us"` for US spelling.
 4. A repository that releases: create the environment `release` with deployment branch `main` only, set in it the variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY` of its owner's release GitHub App (the release-please job of `templates/release.yml` and `templates/release-npm.yml` runs in it), and add `release-please-config.json` and `.release-please-manifest.json`.
-5. Open the first pull request. Once `check` has reported, add the ruleset of the default branch in the repository's settings (Rules, Rulesets): restrict deletions, block force pushes, require linear history and signed commits, require a pull request with squash as the only merge method and conversation resolution, require the status check `check` (source GitHub Actions) and require code scanning results from CodeQL. Check with `gh api repos/<owner>/<repo>/rules/branches/main --jq '[.[] | {type, parameters}]'`: it lists `deletion`, `non_fast_forward`, `required_linear_history`, `required_signatures`, `pull_request` with `allowed_merge_methods` `["squash"]` and `required_review_thread_resolution` `true`, `required_status_checks` with the context `check` and `integration_id` `15368`, and `code_scanning` with the tool `CodeQL`. Then copy `pin-auto-merge.yml`, set the merge settings (section Ready auto-merge) and copy `ready-auto-merge.yml`.
+5. Open the first pull request. Once `check` has reported, add the ruleset of the default branch in the repository's settings (Rules, Rulesets): restrict deletions, block force pushes, require linear history and signed commits, require a pull request with squash as the only merge method and conversation resolution, require the status check `check` (source GitHub Actions) and require code scanning results from CodeQL. Check with `gh api repos/<owner>/<repo>/rules/branches/main --jq '[.[] | {type, parameters}]'`: it lists `deletion`, `non_fast_forward`, `required_linear_history`, `required_signatures`, `pull_request` with `allowed_merge_methods` `["squash"]` and `required_review_thread_resolution` `true`, `required_status_checks` with the context `check` and `integration_id` `15368`, and `code_scanning` with the tool `CodeQL`. Then turn on "Allow auto-merge" (`gh api -X PATCH repos/<owner>/<repo> -F allow_auto_merge=true`, check with `gh api repos/<owner>/<repo> --jq .allow_auto_merge`) and copy `pin-auto-merge.yml`.
 
 ## Private repositories
 
 Private repositories are set from the same checklist. On GitHub Free a private repository has no rulesets, so CI reports and cannot block a merge, and CodeQL, dependency review and secret scanning do not run. A private repository differs from the templates in two places:
 
 - `ci.yml` calls `gates.yml` with `dependency-review: false` and has no `codeql` job: without GitHub Code Security, dependency review fails its job and the CodeQL upload fails, so `check` would stay red.
-- No `pin-auto-merge.yml` or `ready-auto-merge.yml`: without a ruleset there is no required check for auto-merge to wait for.
+- No `pin-auto-merge.yml`: without a ruleset there is no required check for auto-merge to wait for.
 
 Each private repository writes this deviation down with its substitute gates:
 
