@@ -1,0 +1,27 @@
+name: Pages
+
+# Copy to .github/workflows/pages.yml, set <release-sha> # <version> to the latest release and set the inputs. A pull
+# request builds the site; a run after the Release workflow and a manual run on main deploy the newest release at the
+# root and main under /next/. Needs the Pages source "GitHub Actions" and the github-pages environment limited to main
+# (docs/ci-conventions.md, section Publishing to Pages).
+on:
+  pull_request:
+  # The called workflow builds main and a release tag it looks up itself, and reads nothing of the Release run.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+permissions: {}
+# A deploy is never cancelled: a newer run waits, and a newer waiting run replaces an older one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  pages:
+    permissions: { contents: read, pages: write, id-token: write }
+    uses: LandinHaus/workflows/.github/workflows/pages.yml@<release-sha> # <version>
+    with:
+      tag-pattern: '^v[0-9]+[.][0-9]+[.][0-9]+$'
+      build-command: npm ci --ignore-scripts && npm run build
+      output: build
+      next-variable: SITE_NEXT

@@ -29,7 +29,7 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 - `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, edited, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). `edited` reruns the title check after a title change. Steps that need a pull request skip on the other events and their job still reports.
 - The weekly run lets CodeQL apply new queries and zizmor's online audits report new advisories for pinned actions on code that did not change. GitHub turns a schedule off in a public repository after 60 days without activity (https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - Every workflow starts with `permissions: {}` and grants per job what that job needs. A called workflow can only lower the permissions its caller grants, so the caller grants the union the called jobs need (the table in the README).
-- Every job sets `timeout-minutes` (gates 5, CodeQL 30, npm publish 20).
+- Every job sets `timeout-minutes` (gates 5, CodeQL 30, npm publish 20, Pages build 30 and deploy 10).
 - Pull request runs cancel superseded runs; runs on `main` never cancel: `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`.
 - `actions/checkout` runs with `persist-credentials: false`.
 - Secrets are passed by name; `secrets: inherit` does not cross owners.
@@ -83,6 +83,15 @@ A repository with compiled code calls `codeql.yml` twice: once with `build-mode:
 
 `pin-auto-merge.yml`: no inputs.
 
+`pages.yml`:
+
+| Input | Default | Use |
+|---|---|---|
+| `tag-pattern` | `^v[0-9]+[.][0-9]+[.][0-9]+$` | regular expression (jq `test`) a release tag matches; the newest published release that matches, by publish date and without drafts and prereleases, is built at the root |
+| `build-command` | required | shell command that sets up and builds the site from the repository root, for example `npm ci --ignore-scripts && npm run build`; it runs with the tools of the `ubuntu-latest` runner |
+| `output` | required | folder the build writes the site to, relative to the repository root, for example `build` |
+| `next-variable` | `SITE_NEXT` | name of the environment variable set to `true` for the build of `main` under `/next/`; the root build and a pull request build leave it unset, so the build sets its base path and other `/next/` settings from it |
+
 ## Publishing to npm
 
 `publish-npm.yml` publishes with provenance through npm trusted publishing (https://docs.npmjs.com/trusted-publishers): no npm token, no secret. The calling job grants `contents: read` and `id-token: write`, and the called workflow needs both. `templates/release-npm.yml` is a `release.yml` that calls it after release-please created a release.
@@ -106,6 +115,19 @@ A repository with compiled code calls `codeql.yml` twice: once with `build-mode:
   ```
 - An empty `environment` runs the job in no environment, as before the input existed: the OIDC token carries the same claims as a job without the key (no `environment` claim, a `sub` with the ref) and no deployment is created (observed in run 47076589823; GitHub's documentation does not say what an empty name does).
 - First publish of a new package: set its trusted publisher before the first release, and publish within 2 days (an unused trusted publisher expires). A publish that fails with an authentication error because the trusted publisher is missing or does not match is fixed by setting it and re-running the failed job of the release run. npm adds a trusted publisher only to a package that exists (https://docs.npmjs.com/cli/v11/commands/npm-trust); a name that is not on npm yet needs its first version from the owner first (`npm stage publish` creates a new package, https://docs.npmjs.com/cli/v11/commands/npm-stage).
+
+## Publishing to Pages
+
+`pages.yml` deploys one Pages artifact: the newest release at the root and `main` under `/next/`. `templates/pages.yml` is its caller.
+
+- Events: the caller runs it on `pull_request`, after each completed run of its Release workflow (`workflow_run`) and on `workflow_dispatch`. Only a `workflow_run` or `workflow_dispatch` run on `main` deploys; every other event builds the checked-out ref as the root site and deploys nothing.
+- No deploy on a push to `main` or on `release`: a release created with `GITHUB_TOKEN` starts no `release` run, and a run started from a tag may not deploy to the `github-pages` environment. The Release workflow runs on every push to `main`, so the deploy after it also covers changes to `main`.
+- The deploy fails when no published release matches `tag-pattern`, and the site stays as it was. A project publishes its first release before it switches over.
+- `/next/` is kept out of search: every page under it gets `<meta name="robots" content="noindex">` after its `<head>` tag, and its top-level `sitemap*.xml` files are removed. The root sitemap comes from the release build.
+- The build of `main` may not write a `next` folder into the root: the deploy fails when the release build already has one.
+- Repository settings the owner sets: Pages source "GitHub Actions" (Settings, Pages), and the `github-pages` environment with deployment branch `main` only.
+- The caller job grants `contents: read`, `pages: write` and `id-token: write`; the build job keeps `contents: read`, and only the deploy job, which runs no repository code, holds `pages: write` and `id-token: write`.
+- The `workflow_run` trigger draws zizmor's `dangerous-triggers` finding in the caller; the template ignores it on that line, since the called workflow reads nothing of the triggering run.
 
 ## Allowlist
 

@@ -1,0 +1,117 @@
+name: Pages
+
+# Reusable: builds a project's site and deploys it to GitHub Pages as one artifact: the newest published release whose
+# tag matches `tag-pattern` at the root, and `main` under /next/. The caller grants `contents: read`, `pages: write` and
+# `id-token: write` (templates/pages.yml).
+# Only a `workflow_run` or `workflow_dispatch` run on main deploys. The caller runs it after each run of its Release
+# workflow: a release created with GITHUB_TOKEN starts no `release` run, and the github-pages environment deploys only
+# from main. Every other event (a pull request, a merge group, a push) builds the checked-out ref as the root site and
+# deploys nothing.
+# /next/ carries a robots noindex tag on every page and no sitemap; the root sitemap comes from the release build.
+on:
+  workflow_call:
+    inputs:
+      tag-pattern:
+        type: string
+        default: '^v[0-9]+[.][0-9]+[.][0-9]+$'
+        description: Regular expression (jq test) a release tag matches; the newest published release that matches is the root.
+      build-command:
+        type: string
+        required: true
+        description: Shell command that sets up and builds the site from the repository root, for example npm ci --ignore-scripts && npm run build.
+      output:
+        type: string
+        required: true
+        description: Folder the build writes the site to, relative to the repository root, for example build.
+      next-variable:
+        type: string
+        default: SITE_NEXT
+        description: Name of the environment variable set to true for the build of main under /next/; the root build leaves it unset.
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DEPLOY: ${{ (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+      BUILD_COMMAND: ${{ inputs.build-command }}
+      OUTPUT: ${{ inputs.output }}
+    outputs:
+      deploy: ${{ env.DEPLOY }}
+    steps:
+      - id: release
+        if: env.DEPLOY == 'true'
+        name: Newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG_PATTERN: ${{ inputs.tag-pattern }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName,publishedAt \
+            | jq -r --arg pattern "$TAG_PATTERN" '[.[] | select(.tagName | test($pattern))] | sort_by(.publishedAt) | last | .tagName // empty')
+          if [ -z "$tag" ]; then
+            echo "::error::no published release whose tag matches $TAG_PATTERN"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # The root: the release tag on a deploy, else the ref of the event.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ steps.release.outputs.tag && format('refs/tags/{0}', steps.release.outputs.tag) || '' }}
+          path: root
+      - name: Build the root
+        working-directory: root
+        run: bash -euo pipefail -c "$BUILD_COMMAND"
+      # The commit of main this run started on.
+      - if: env.DEPLOY == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: next
+      - if: env.DEPLOY == 'true'
+        name: Build main for /next/
+        working-directory: next
+        env:
+          NEXT_VARIABLE: ${{ inputs.next-variable }}
+        run: |
+          export "$NEXT_VARIABLE=true"
+          bash -euo pipefail -c "$BUILD_COMMAND"
+      - if: env.DEPLOY == 'true'
+        name: Put main under /next/, without search indexing
+        run: |
+          set -euo pipefail
+          site="root/$OUTPUT"
+          if [ -e "$site/next" ]; then
+            echo "::error::the release build already has $OUTPUT/next"
+            exit 1
+          fi
+          cp -R "next/$OUTPUT" "$site/next"
+          find "$site/next" -maxdepth 1 -type f -name 'sitemap*.xml*' -delete
+          # shortcut: a page without a literal <head> tag gets no noindex; add a header-based way if a generator omits it.
+          find "$site/next" -type f -name '*.html' \
+            -exec perl -0777 -pi -e 's/<head(?:\s[^>]*)?>/$&<meta name="robots" content="noindex">/i' {} +
+      - if: env.DEPLOY == 'true'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: root/${{ inputs.output }}
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
