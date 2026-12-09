@@ -118,7 +118,7 @@ jobs:
           find "$site/next" -maxdepth 1 -type f -name 'sitemap*.xml*' -delete
           # The first <head> tag outside an HTML comment.
           find "$site/next" -type f -name '*.html' -exec perl -0777 -pi -e \
-            's/(?:<!--.*?-->|.)*?\K<head(?:\s[^>]*)?>/$&<meta name="robots" content="noindex">/is' {} +
+            's/\A(?:(?><!--.*?-->)|(?!<!--).)*?\K<head(?:\s[^>]*)?>/$&<meta name="robots" content="noindex">/is' {} +
           # A page without a <head> tag (optional in HTML) got no noindex.
           missed=$(grep -rL --include='*.html' '<meta name="robots" content="noindex">' "$site/next" | paste -sd ' ' - || true)
           if [ -n "$missed" ]; then
