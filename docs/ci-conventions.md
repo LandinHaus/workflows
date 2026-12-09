@@ -59,6 +59,7 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 | `pr-title-types` | `feat fix perf refactor docs test build ci chore revert style`, one per line | Conventional Commits types a title may use |
 | `typos-config` | empty | path to a typos config; empty lets typos find `_typos.toml` |
 | `dependency-review` | `true` | dependency review on pull requests; `false` only in a private repository without GitHub Code Security (section Private repositories) |
+| `pr-title-only` | `false` | `true` runs only the pull request title check, for a repository that runs no other gate yet (section Title check alone) |
 
 Dependency review and GitHub Actions: dependency review lists an action version change but finds no license data for it, so an action bump passes the default allow-list without an `allow-dependencies-licenses` exception (observed 2026-11-04 with dependency-review-action v5.0.0).
 
@@ -69,8 +70,42 @@ Dependency review and GitHub Actions: dependency review lists an action version 
 | `languages` | `'["actions"]'` | JSON list of CodeQL languages, for example `'["actions", "javascript-typescript"]'` or `'["python"]'` |
 | `build-mode` | `none` | `none`, `autobuild` or `manual` for every language of the call |
 | `build-command` | empty | shell command that builds the code when `build-mode` is `manual` |
+| `queries` | empty | query suite passed to CodeQL init, for example `security-and-quality` (maintainability and reliability queries on top of the security ones); empty runs the default suite |
 
 A repository with compiled code calls `codeql.yml` twice: once with `build-mode: none` for `actions` and the interpreted languages, once with `languages: '["c-cpp"]'`, `build-mode: manual` and its build command. The C and C++ build with PlatformIO (`build-command: pio run`) is unverified: CodeQL's tracing of the PlatformIO cross-compiler has not been tested.
+
+A CodeQL call with the `security-and-quality` suite:
+
+```yaml
+jobs:
+  analyze:
+    permissions: { security-events: write, contents: read, actions: read }
+    uses: LandinHaus/workflows/.github/workflows/codeql.yml@<release-sha> # <version>
+    with:
+      languages: '["actions", "javascript-typescript"]'
+      queries: security-and-quality
+```
+
+`release-please.yml`:
+
+| Input | Default | Use |
+|---|---|---|
+| `app-client-id` | empty | client ID of the owner's release GitHub App; empty opens the release pull request with `GITHUB_TOKEN`, and the owner approves its runs |
+
+Secret `RELEASE_APP_PRIVATE_KEY`, passed by name: the App's private key. The job runs in the environment `release`, so it reads the key from that environment (checklist step 4). `app-client-id` is read in the caller's job, which runs in no environment, so the variable `RELEASE_APP_CLIENT_ID` is a repository or organization variable.
+
+```yaml
+jobs:
+  release-please:
+    permissions: { contents: write, pull-requests: write, issues: write }
+    uses: LandinHaus/workflows/.github/workflows/release-please.yml@<release-sha> # <version>
+    with:
+      app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+```
+
+`templates/release.yml` and `templates/release-npm.yml` still run release-please in their own job.
 
 `publish-npm.yml`:
 
@@ -91,6 +126,19 @@ A repository with compiled code calls `codeql.yml` twice: once with `build-mode:
 | `build-command` | required | shell command that sets up and builds the site from the repository root, for example `npm ci --ignore-scripts && npm run build`; it runs with the tools of the `ubuntu-latest` runner. A deploy runs the `build-command` and `output` of `main` on the release tag too, so a tooling change on `main` deploys once a release contains it |
 | `output` | required | folder the build writes the site to, relative to the repository root, for example `build` |
 | `next-variable` | `SITE_NEXT` | name of the environment variable set to `true` for the build of `main` under `/next/`; the root build and a pull request build leave it unset, so the build sets its base path and other `/next/` settings from it |
+
+## Title check alone
+
+A repository that runs none of the other gates yet calls `gates.yml` with `pr-title-only: true` from a workflow on `pull_request` with types `opened, edited, reopened, synchronize`. The other gate jobs skip, and the required check is `<caller job> / pr-title`. The caller still grants `contents: read`, which the skipped jobs ask for:
+
+```yaml
+jobs:
+  conventional:
+    permissions: { contents: read, pull-requests: read }
+    uses: LandinHaus/workflows/.github/workflows/gates.yml@<release-sha> # <version>
+    with:
+      pr-title-only: true
+```
 
 ## Publishing to npm
 

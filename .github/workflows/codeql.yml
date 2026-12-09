@@ -19,6 +19,10 @@ on:
         type: string
         default: ''
         description: Shell command that builds the code when build-mode is manual.
+      queries:
+        type: string
+        default: ''
+        description: Query suite for CodeQL, for example security-and-quality; empty runs the default suite.
 
 permissions: {}
 
@@ -42,6 +46,7 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ inputs.build-mode }}
+          queries: ${{ inputs.queries }}
       - if: ${{ inputs.build-mode == 'manual' }}
         env:
           BUILD_COMMAND: ${{ inputs.build-command }}

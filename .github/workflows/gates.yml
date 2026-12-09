@@ -43,11 +43,16 @@ on:
         type: boolean
         default: true
         description: Run dependency review. A private repository without GitHub Code Security passes false.
+      pr-title-only:
+        type: boolean
+        default: false
+        description: Run only the pull request title check, for a repository that runs no other gate yet.
 
 permissions: {}
 
 jobs:
   workflows:
+    if: ${{ !inputs.pr-title-only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -70,6 +75,7 @@ jobs:
           advanced-security: false
 
   text:
+    if: ${{ !inputs.pr-title-only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -83,7 +89,7 @@ jobs:
           config: ${{ inputs.typos-config }}
 
   dependency-review:
-    if: ${{ inputs.dependency-review }}
+    if: ${{ inputs.dependency-review && !inputs.pr-title-only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
