@@ -14,7 +14,7 @@ Shared GitHub Actions workflows that give a repository its pull-request gates, C
 
 ## Use
 
-1. Copy the files you need from [`templates/`](templates/) into the repository (`dependabot.yml` into `.github/`, the rest into `.github/workflows/`).
+1. Copy the files you need from [`templates/`](templates/) into the repository (`CODEOWNERS` and `dependabot.yml` into `.github/`, the rest into `.github/workflows/`). In `CODEOWNERS`, name the repository's owner.
 2. Replace `<release-sha> # <version>` with the commit of the latest release: `gh api repos/LandinHaus/workflows/commits/vX.Y.Z --jq .sha`.
 3. Follow the checklist in [docs/ci-conventions.md](docs/ci-conventions.md): required check `check`, Actions allowlist, the three settings the API tooling cannot set, the release App.
 
