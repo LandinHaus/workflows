@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.4.0](https://github.com/LandinHaus/workflows/compare/v0.3.0...v0.4.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* remove the weekly release and ready auto-merge workflows ([#22](https://github.com/LandinHaus/workflows/issues/22))
+
+### Features
+
+* add a CODEOWNERS template ([#25](https://github.com/LandinHaus/workflows/issues/25)) ([4bd0b9d](https://github.com/LandinHaus/workflows/commit/4bd0b9d99b54c82239a8e07dcd27dca3e05e600d))
+
+
+### Bug Fixes
+
+* cedarloom.json in the current format ([#19](https://github.com/LandinHaus/workflows/issues/19)) ([58123d5](https://github.com/LandinHaus/workflows/commit/58123d5c4d7d31710e718b6138f045eaa60e5ff3))
+
+
+### Miscellaneous Chores
+
+* remove the weekly release and ready auto-merge workflows ([#22](https://github.com/LandinHaus/workflows/issues/22)) ([1c50283](https://github.com/LandinHaus/workflows/commit/1c50283c800896021da168e7d7f8a7e3a986cf15))
+
 ## [0.3.0](https://github.com/LandinHaus/workflows/compare/v0.2.0...v0.3.0) (2026-12-04)
 
 
