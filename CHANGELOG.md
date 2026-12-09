@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0](https://github.com/LandinHaus/workflows/compare/v0.4.0...v0.5.0) (2026-12-09)
+
+
+### Features
+
+* add a reusable Pages workflow with the newest release at the root and main under /next/ ([#27](https://github.com/LandinHaus/workflows/issues/27)) ([b8b6314](https://github.com/LandinHaus/workflows/commit/b8b6314cb9cd6e943d4ab6591229f6872a3d0a9d))
+* add a reusable release-please workflow, a CodeQL queries input and a title-only gates input ([#31](https://github.com/LandinHaus/workflows/issues/31)) ([686927b](https://github.com/LandinHaus/workflows/commit/686927b08b4869e2734e68444cda10895c226875))
+
 ## [0.4.0](https://github.com/LandinHaus/workflows/compare/v0.3.0...v0.4.0) (2026-12-09)
 
 
