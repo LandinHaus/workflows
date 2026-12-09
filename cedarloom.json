@@ -1,5 +1,4 @@
 {
   "$schema": "https://cedarloom.github.io/cedarloom/schema/cedarloom.json",
-  "merge": true,
-  "readyLabel": "cl:ready-for-agent"
+  "merge": true
 }
