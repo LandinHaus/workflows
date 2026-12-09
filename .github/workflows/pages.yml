@@ -10,6 +10,8 @@ name: Pages
 # /next/ carries a robots noindex tag on every page and no sitemap; the root sitemap comes from the release build.
 # On a deploy both builds get the release tag in SITE_RELEASE_TAG. No concurrency here: the caller owns it, and a group
 # keyed on github.workflow would be the caller's own.
+# The build command runs repository code and may write to $GITHUB_ENV, so the deploy decision lives in a step output
+# and the inputs reach each step through step-level env, which $GITHUB_ENV cannot override.
 on:
   workflow_call:
     inputs:
@@ -38,15 +40,12 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-    env:
-      DEPLOY: ${{ (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
-      BUILD_COMMAND: ${{ inputs.build-command }}
-      OUTPUT: ${{ inputs.output }}
     outputs:
-      deploy: ${{ env.DEPLOY }}
+      tag: ${{ steps.release.outputs.tag }}
     steps:
+      # The one place that decides a deploy: every later step and the deploy job test the tag it finds.
       - id: release
-        if: env.DEPLOY == 'true'
+        if: (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         name: Newest release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -71,6 +70,8 @@ jobs:
       - name: Build the root
         working-directory: root
         env:
+          BUILD_COMMAND: ${{ inputs.build-command }}
+          OUTPUT: ${{ inputs.output }}
           SITE_RELEASE_TAG: ${{ steps.release.outputs.tag }} # empty on a build that does not deploy
         run: |
           bash -euo pipefail -c "$BUILD_COMMAND"
@@ -79,47 +80,59 @@ jobs:
             exit 1
           fi
       # The commit of main this run started on.
-      - if: env.DEPLOY == 'true'
+      - if: steps.release.outputs.tag != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           path: next
-      - if: env.DEPLOY == 'true'
+      - if: steps.release.outputs.tag != ''
         name: Build main for /next/
         working-directory: next
         env:
+          BUILD_COMMAND: ${{ inputs.build-command }}
           NEXT_VARIABLE: ${{ inputs.next-variable }}
           SITE_RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
+          if [[ ! "$NEXT_VARIABLE" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+            echo "::error::next-variable is not a variable name: $NEXT_VARIABLE"
+            exit 1
+          fi
           export "$NEXT_VARIABLE=true"
           bash -euo pipefail -c "$BUILD_COMMAND"
-      - if: env.DEPLOY == 'true'
+      - if: steps.release.outputs.tag != ''
         name: Put main under /next/, without search indexing
+        env:
+          OUTPUT: ${{ inputs.output }}
         run: |
           set -euo pipefail
           site="root/$OUTPUT"
-          if [ -e "$site/next" ]; then
+          if ! mkdir "$site/next"; then
             echo "::error::the release build already has $OUTPUT/next"
             exit 1
           fi
-          cp -R "next/$OUTPUT" "$site/next"
+          if [ ! -d "next/$OUTPUT" ]; then
+            echo "::error::the build of main wrote no $OUTPUT folder"
+            exit 1
+          fi
+          cp -R "next/$OUTPUT/." "$site/next"
           find "$site/next" -maxdepth 1 -type f -name 'sitemap*.xml*' -delete
-          find "$site/next" -type f -name '*.html' \
-            -exec perl -0777 -pi -e 's/<head(?:\s[^>]*)?>/$&<meta name="robots" content="noindex">/i' {} +
+          # The first <head> tag outside an HTML comment.
+          find "$site/next" -type f -name '*.html' -exec perl -0777 -pi -e \
+            's/(?:<!--.*?-->|.)*?\K<head(?:\s[^>]*)?>/$&<meta name="robots" content="noindex">/is' {} +
           # A page without a <head> tag (optional in HTML) got no noindex.
-          missed=$(grep -rL --include='*.html' '<meta name="robots" content="noindex">' "$site/next" || true)
+          missed=$(grep -rL --include='*.html' '<meta name="robots" content="noindex">' "$site/next" | paste -sd ' ' - || true)
           if [ -n "$missed" ]; then
             echo "::error::pages under /next/ without a <head> tag for noindex: $missed"
             exit 1
           fi
-      - if: env.DEPLOY == 'true'
+      - if: steps.release.outputs.tag != ''
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: root/${{ inputs.output }}
 
   deploy:
     needs: build
-    if: needs.build.outputs.deploy == 'true'
+    if: needs.build.outputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

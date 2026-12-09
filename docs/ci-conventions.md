@@ -88,7 +88,7 @@ A repository with compiled code calls `codeql.yml` twice: once with `build-mode:
 | Input | Default | Use |
 |---|---|---|
 | `tag-pattern` | `^v[0-9]+[.][0-9]+[.][0-9]+$` | regular expression (jq `test`) a release tag matches; the newest published release that matches, by publish date and without drafts and prereleases, is built at the root |
-| `build-command` | required | shell command that sets up and builds the site from the repository root, for example `npm ci --ignore-scripts && npm run build`; it runs with the tools of the `ubuntu-latest` runner |
+| `build-command` | required | shell command that sets up and builds the site from the repository root, for example `npm ci --ignore-scripts && npm run build`; it runs with the tools of the `ubuntu-latest` runner. A deploy runs the `build-command` and `output` of `main` on the release tag too, so a tooling change on `main` deploys once a release contains it |
 | `output` | required | folder the build writes the site to, relative to the repository root, for example `build` |
 | `next-variable` | `SITE_NEXT` | name of the environment variable set to `true` for the build of `main` under `/next/`; the root build and a pull request build leave it unset, so the build sets its base path and other `/next/` settings from it |
 
@@ -124,13 +124,13 @@ A repository with compiled code calls `codeql.yml` twice: once with `build-mode:
 - No deploy on a push to `main` or on `release`: a release created with `GITHUB_TOKEN` starts no `release` run, and a run started from a tag may not deploy to the `github-pages` environment. The Release workflow runs on every push to `main`, so the deploy after it also covers changes to `main`. A pin merge made with `GITHUB_TOKEN` starts no Release run, so `/next/` shows it after the next push.
 - The deploy fails when no published release matches `tag-pattern`, and the site stays as it was. A project switches over once a release that contains its site is published.
 - On a deploy both builds get the release tag in `SITE_RELEASE_TAG`, for a version label or links to the tag's files; a build that does not deploy gets it empty.
-- `/next/` is kept out of search: every page under it gets `<meta name="robots" content="noindex">` after its `<head>` tag, and its top-level `sitemap*.xml` files are removed. A page without a `<head>` tag fails the deploy. The root sitemap comes from the release build.
+- `/next/` is kept out of search: every page under it gets `<meta name="robots" content="noindex">` after its `<head>` tag, and its top-level `sitemap*.xml` files are removed. A page without a `<head>` tag, such as a site verification file, fails the deploy; a build leaves such files out when the `next-variable` is set. The root sitemap comes from the release build.
 - The build of `main` may not write a `next` folder into the root: the deploy fails when the release build already has one. Every build fails when it writes no `output` folder.
 - `actions/upload-pages-artifact` leaves out hidden files and folders, such as `.well-known/`.
-- The pull request build is not in `needs` of `check` unless the caller adds it.
-- `pages.yml` sets no `concurrency`: the caller owns it. A deploy is never cancelled; a newer run waits, and a newer waiting run replaces an older one.
+- The Pages build gates no merge: `needs` of `check` names only jobs of `ci.yml`.
+- `pages.yml` sets no `concurrency`: the caller owns it. A deploy is never canceled; a newer run waits, and a newer waiting run replaces an older one.
 - Repository settings the owner sets: Pages source "GitHub Actions" and the `github-pages` environment with deployment branch `main` only (checklist step 4).
-- The caller job grants `contents: read`, `pages: write` and `id-token: write`; the build job keeps `contents: read`, and only the deploy job, which runs no repository code, holds `pages: write` and `id-token: write`. A pull request from a fork or from Dependabot gets a read-only token and skips the deploy job, so its run still builds (expected from GitHub's documentation, not yet observed; the first deploy through the called workflow is not yet observed either).
+- The caller job grants `contents: read`, `pages: write` and `id-token: write`; the build job keeps `contents: read`, and only the deploy job, which runs no repository code, holds `pages: write` and `id-token: write`. A pull request run skips the deploy job, so it still builds where its token is read-only, as for a fork (expected from GitHub's documentation, not yet observed; the first deploy through the called workflow is not yet observed either).
 - The `workflow_run` trigger draws zizmor's `dangerous-triggers` finding in the caller; the template ignores it on that line, since the called workflow reads nothing of the triggering run.
 
 ## Allowlist

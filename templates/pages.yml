@@ -12,9 +12,9 @@ on:
     types: [completed]
   workflow_dispatch:
 permissions: {}
-# A deploy is never cancelled: a newer run waits, and a newer waiting run replaces an older one.
+# A deploy is never canceled: a newer run waits, and a newer waiting run replaces an older one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   pages:
