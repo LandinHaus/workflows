@@ -8,6 +8,8 @@ name: Pages
 # from main. Every other event (a pull request, a merge group, a push) builds the checked-out ref as the root site and
 # deploys nothing.
 # /next/ carries a robots noindex tag on every page and no sitemap; the root sitemap comes from the release build.
+# On a deploy both builds get the release tag in SITE_RELEASE_TAG. No concurrency here: the caller owns it, and a group
+# keyed on github.workflow would be the caller's own.
 on:
   workflow_call:
     inputs:
@@ -52,8 +54,9 @@ jobs:
           TAG_PATTERN: ${{ inputs.tag-pattern }}
         run: |
           set -euo pipefail
-          tag=$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName,publishedAt \
-            | jq -r --arg pattern "$TAG_PATTERN" '[.[] | select(.tagName | test($pattern))] | sort_by(.publishedAt) | last | .tagName // empty')
+          tag=$(gh release list --repo "$REPO" --limit 1000 --json tagName,publishedAt,isDraft,isPrerelease \
+            | jq -r --arg pattern "$TAG_PATTERN" \
+              '[.[] | select(((.isDraft or .isPrerelease) | not) and (.tagName | test($pattern)))] | sort_by(.publishedAt) | last | .tagName // empty')
           if [ -z "$tag" ]; then
             echo "::error::no published release whose tag matches $TAG_PATTERN"
             exit 1
@@ -67,7 +70,14 @@ jobs:
           path: root
       - name: Build the root
         working-directory: root
-        run: bash -euo pipefail -c "$BUILD_COMMAND"
+        env:
+          SITE_RELEASE_TAG: ${{ steps.release.outputs.tag }} # empty on a build that does not deploy
+        run: |
+          bash -euo pipefail -c "$BUILD_COMMAND"
+          if [ ! -d "$OUTPUT" ]; then
+            echo "::error::the build wrote no $OUTPUT folder"
+            exit 1
+          fi
       # The commit of main this run started on.
       - if: env.DEPLOY == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,6 +89,7 @@ jobs:
         working-directory: next
         env:
           NEXT_VARIABLE: ${{ inputs.next-variable }}
+          SITE_RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
           export "$NEXT_VARIABLE=true"
           bash -euo pipefail -c "$BUILD_COMMAND"
@@ -93,9 +104,14 @@ jobs:
           fi
           cp -R "next/$OUTPUT" "$site/next"
           find "$site/next" -maxdepth 1 -type f -name 'sitemap*.xml*' -delete
-          # shortcut: a page without a literal <head> tag gets no noindex; add a header-based way if a generator omits it.
           find "$site/next" -type f -name '*.html' \
             -exec perl -0777 -pi -e 's/<head(?:\s[^>]*)?>/$&<meta name="robots" content="noindex">/i' {} +
+          # A page without a <head> tag (optional in HTML) got no noindex.
+          missed=$(grep -rL --include='*.html' '<meta name="robots" content="noindex">' "$site/next" || true)
+          if [ -n "$missed" ]; then
+            echo "::error::pages under /next/ without a <head> tag for noindex: $missed"
+            exit 1
+          fi
       - if: env.DEPLOY == 'true'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
