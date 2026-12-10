@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/LandinHaus/workflows/compare/v0.6.0...v0.7.0) (2026-12-10)
+
+
+### Features
+
+* add community templates, their sync script and a pr-body gates input ([#37](https://github.com/LandinHaus/workflows/issues/37)) ([f8e8db1](https://github.com/LandinHaus/workflows/commit/f8e8db1ea16b721ce609c632c32c48623b369747))
+
 ## [0.6.0](https://github.com/LandinHaus/workflows/compare/v0.5.0...v0.6.0) (2026-12-10)
 
 
