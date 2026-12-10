@@ -35,6 +35,12 @@ on:
           revert
           style
         description: Conventional Commits types a pull request title may use, one per line.
+      pr-title-subject-pattern:
+        type: string
+        default: ''
+        description: >-
+          Regular expression (JavaScript) the whole subject of a pull request title matches, after the type and scope;
+          empty checks no subject.
       typos-config:
         type: string
         default: ''
@@ -115,3 +121,4 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         with:
           types: ${{ inputs.pr-title-types }}
+          subjectPattern: ${{ inputs.pr-title-subject-pattern }}

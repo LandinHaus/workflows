@@ -57,9 +57,21 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 | `license-allow-packages` | empty | comma-separated package URLs ([purl](https://github.com/package-url/purl-spec)) whose license dependency review skips, passed to `allow-dependencies-licenses` of [dependency-review-action](https://github.com/actions/dependency-review-action#configuration-options); for example `pkg:npm/caniuse-lite` |
 | `fail-on-severity` | `high` | lowest vulnerability severity that fails dependency review |
 | `pr-title-types` | `feat fix perf refactor docs test build ci chore revert style`, one per line | Conventional Commits types a title may use |
+| `pr-title-subject-pattern` | empty | JavaScript regular expression the whole subject of a title (after the type and scope) matches, passed to `subjectPattern` of [action-semantic-pull-request](https://github.com/amannn/action-semantic-pull-request#configuration); empty checks no subject. The failure message names the pattern |
 | `typos-config` | empty | path to a typos config; empty lets typos find `_typos.toml` |
 | `dependency-review` | `true` | dependency review on pull requests; `false` only in a private repository without GitHub Code Security (section Private repositories) |
 | `pr-title-only` | `false` | `true` runs only the pull request title check, for a repository that runs no other gate yet (section Title check alone) |
+
+A gates call whose titles carry no em dash and no emoji (this repository's `ci.yml` passes the same pattern):
+
+```yaml
+jobs:
+  gates:
+    permissions: { contents: read, pull-requests: read }
+    uses: LandinHaus/workflows/.github/workflows/gates.yml@<release-sha> # <version>
+    with:
+      pr-title-subject-pattern: ^[^\u2014\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\uD83C-\uD83E]+$
+```
 
 Dependency review and GitHub Actions: dependency review lists an action version change but finds no license data for it, so an action bump passes the default allow-list without an `allow-dependencies-licenses` exception (observed 2026-11-04 with dependency-review-action v5.0.0).
 
@@ -91,6 +103,15 @@ jobs:
 | Input | Default | Use |
 |---|---|---|
 | `app-client-id` | empty | client ID of the owner's release GitHub App; empty opens the release pull request with `GITHUB_TOKEN`, and the owner approves its runs |
+| `skip-github-release` | `false` | `true` passes `skip-github-release` to release-please, which then only keeps the release pull request open and creates no tag and no GitHub Release; the caller's own job creates them (below) |
+
+Outputs, set when the run created a release and empty otherwise (always empty with `skip-github-release: true`, since release-please then creates nothing):
+
+| Output | Value |
+|---|---|
+| `released` | `true` when release-please created at least one release |
+| `tag` | tag of the release, of the root package when it released, else of the first path in release-please's `paths_released` |
+| `version` | version of that release, for example `1.2.3` |
 
 Secret `RELEASE_APP_PRIVATE_KEY`, passed by name: the App's private key. The job runs in the environment `release`, so it reads the key from that environment (checklist step 4). `app-client-id` is read in the caller's job, which runs in no environment, so the variable `RELEASE_APP_CLIENT_ID` is a repository or organization variable.
 
@@ -101,6 +122,26 @@ jobs:
     uses: LandinHaus/workflows/.github/workflows/release-please.yml@<release-sha> # <version>
     with:
       app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+```
+
+A later job reads the outputs, for example `publish-npm.yml` with `tag: ${{ needs.release-please.outputs.tag }}` and `if: ${{ needs.release-please.outputs.released == 'true' }}`.
+
+A repository that creates its Release in its own job, for example with its own tag and title, runs that job first and release-please after it, which then finds the new tag and opens the next release pull request. Its own job, not `release-please.yml`, gives the version to later jobs:
+
+```yaml
+jobs:
+  release:
+    # creates the tag and the GitHub Release of a merged release pull request; outputs version
+  release-please:
+    needs: release
+    if: ${{ !cancelled() }}
+    permissions: { contents: write, pull-requests: write, issues: write }
+    uses: LandinHaus/workflows/.github/workflows/release-please.yml@<release-sha> # <version>
+    with:
+      app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+      skip-github-release: true
     secrets:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 ```
@@ -122,7 +163,8 @@ jobs:
 
 | Input | Default | Use |
 |---|---|---|
-| `tag-pattern` | `^v[0-9]+[.][0-9]+[.][0-9]+$` | regular expression (jq `test`) a release tag matches; the newest published release that matches, by publish date and without drafts and prereleases, is built at the root |
+| `tag-pattern` | `^v[0-9]+[.][0-9]+[.][0-9]+$` | regular expression (jq `test`) a release tag matches; the newest published release that matches, by publish date and without drafts (and without prereleases unless `include-prereleases` is `true`), is built at the root |
+| `include-prereleases` | `false` | `true` lets a published prerelease be the newest release, for a project that ships prereleases; `false` picks only full releases |
 | `build-command` | required | shell command that sets up and builds the site from the repository root, for example `npm ci --ignore-scripts && npm run build`; it runs with the tools of the `ubuntu-latest` runner. A deploy runs the `build-command` and `output` of `main` on the release tag too, so a tooling change on `main` deploys once a release contains it |
 | `output` | required | folder the build writes the site to, relative to the repository root, for example `build` |
 | `next-variable` | `SITE_NEXT` | name of the environment variable set to `true` for the build of `main` under `/next/`; the root build and a pull request build leave it unset, so the build sets its base path and other `/next/` settings from it |
@@ -170,6 +212,18 @@ jobs:
 
 - Events: the caller runs it on `pull_request`, after each completed run of its Release workflow (`workflow_run`) and on `workflow_dispatch`. Only a `workflow_run` or `workflow_dispatch` run on `main` deploys; every other event builds the checked-out ref as the root site and deploys nothing. The caller's default branch is `main`: `workflow_run` runs on the default branch, and under any other name nothing deploys.
 - No deploy on a push to `main` or on `release`: a release created with `GITHUB_TOKEN` starts no `release` run, and a run started from a tag may not deploy to the `github-pages` environment. The Release workflow runs on every push to `main`, so the deploy after it also covers changes to `main`. A pin merge made with `GITHUB_TOKEN` starts no Release run, so `/next/` shows it after the next push.
+- A project that ships prereleases, such as tags `web-v0.3.0` marked as prerelease, passes both inputs; the newest of its prereleases and full releases is the root:
+
+  ```yaml
+  pages:
+    permissions: { contents: read, pages: write, id-token: write }
+    uses: LandinHaus/workflows/.github/workflows/pages.yml@<release-sha> # <version>
+    with:
+      tag-pattern: '^web-v[0-9]+[.][0-9]+[.][0-9]+$'
+      include-prereleases: true
+      build-command: npm ci --ignore-scripts && npm run build
+      output: build
+  ```
 - The deploy fails when no published release matches `tag-pattern`, and the site stays as it was. A project switches over once a release that contains its site is published.
 - On a deploy both builds get the release tag in `SITE_RELEASE_TAG`, for a version label or links to the tag's files; a build that does not deploy gets it empty.
 - `/next/` is kept out of search: every page under it gets `<meta name="robots" content="noindex">` after its `<head>` tag, and its top-level `sitemap*.xml` files are removed. A page without a `<head>` tag, such as a site verification file, fails the deploy; a build leaves such files out when the `next-variable` is set. The root sitemap comes from the release build.
