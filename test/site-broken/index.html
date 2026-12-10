@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Broken fixture site</title>
+</head>
+<body>
+  <main>
+    <h1>Broken fixture site</h1>
+    <!-- a11y: a button without an accessible name (axe button-name, critical) -->
+    <button type="button"></button>
+    <!-- links: a page that does not exist -->
+    <p><a href="missing.html">Missing page</a></p>
+  </main>
+  <!-- perf: blocks the main thread for 3 seconds, so Total Blocking Time sinks the performance score -->
+  <script>
+    const end = Date.now() + 3000;
+    while (Date.now() < end) {}
+  </script>
+</body>
+</html>
