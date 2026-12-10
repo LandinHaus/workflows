@@ -60,7 +60,7 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 | `pr-title-subject-pattern` | empty | JavaScript regular expression the whole subject of a title (after the type and scope) matches, passed to `subjectPattern` of [action-semantic-pull-request](https://github.com/amannn/action-semantic-pull-request#configuration); empty checks no subject. The failure message names the pattern |
 | `typos-config` | empty | path to a typos config; empty lets typos find `_typos.toml` |
 | `dependency-review` | `true` | dependency review on pull requests; `false` only in a private repository without GitHub Code Security (section Private repositories) |
-| `pr-title-only` | `false` | `true` runs only the pull request title check, for a repository that runs no other gate yet (section Title check alone) |
+| `pr-title-only` | `false` | `true` runs only the pull request title check, for a repository that runs no other gate yet (section Title check alone); the body check still runs when `pr-body` is `true` |
 | `a11y` | `false` | `true` runs axe on `site-urls` of the built site and fails on a serious or critical violation (section Site gates) |
 | `perf` | `false` | `true` runs Lighthouse CI on `site-urls` of the built site and fails when a page misses a `perf-` budget |
 | `links` | `false` | `true` checks every HTML page of the built site for broken internal links |
@@ -70,6 +70,7 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 | `perf-min-score` | `0.9` | lowest Lighthouse performance score, 0 to 1, of each URL (the median of 3 runs; the size budgets use the same run) |
 | `perf-max-total-kib` | `1600` | most KiB each URL transfers in all |
 | `perf-max-script-kib` | `300` | most KiB of scripts each URL transfers |
+| `pr-body` | `false` | `true` checks the body of a pull request not opened by a bot against the community template (section Pull request body) |
 
 A gates call whose titles carry no em dash and no emoji (this repository's `ci.yml` passes the same pattern):
 
@@ -221,6 +222,28 @@ jobs:
 ```
 
 This repository's `ci.yml` runs the three gates on `test/site`, which passes them. `test/site-broken` fails each of them: a button without a name (axe `button-name`, critical), a link to a missing page, and a script that blocks the main thread for 3 seconds (performance score about 0.56). To see it fail, set `site-output: test/site-broken` and `site-urls: /` in a branch.
+
+## Pull request body
+
+With `pr-body: true`, the job `pr-body` fails a pull request whose author is not a bot (Dependabot, release-please and `github-actions` open theirs without the template) when:
+
+- its body lacks one of the headings `## What changed`, `## Why`, `## Linked issue` and `## Risk and revert`. These are the headings the community pull request template and the bodies CedarLoom agents write have in common, so both pass.
+- its branch matches `^[a-z]+/[0-9]+-` (for example `fix/42-login`) and GitHub's closing issue references of the pull request lack that issue of the same repository. A `Closes #42` line in the body adds it.
+
+The error names what to add. The job reads the body from the API and reruns on `edited`, so a fixed body turns it green without a push. A caller that requires `check` covers it through `gates`; without `check` the required check is `<caller job> / pr-body`, for example `gates / pr-body`.
+
+## Community templates
+
+`templates/community/` is the one source of the pull request template and the issue templates of every owner (CedarLoom, RangeFoundry, LandinHaus, filamend, eikelandin): `pull_request_template.md` and `ISSUE_TEMPLATE/` with the bug, feature and question forms, `config.yml` and `work.md`, a work item in the goal format of CedarLoom (`node plugins/cedarloom/skills/workflow/text.mts goal` in CedarLoom/cedarloom). GitHub applies them to every repository of the owner without its own `.github/ISSUE_TEMPLATE/` or pull request template (https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/creating-a-default-community-health-file).
+
+A change is made here, then synced into each `<owner>/.github` by a pull request there:
+
+```sh
+gh repo clone <owner>/.github /tmp/<owner>-github
+scripts/sync-community.sh /tmp/<owner>-github
+```
+
+The script replaces `.github/pull_request_template.md` and `.github/ISSUE_TEMPLATE/` of the clone, so a file removed here goes there too, and fills `<owner>` in `config.yml` from the clone's origin. A required heading of the `pr-body` job stays in the pull request template.
 
 ## Publishing to npm
 

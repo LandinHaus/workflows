@@ -7,7 +7,7 @@ Shared GitHub Actions workflows that give a repository its pull-request gates, C
 
 | Workflow | What it does | Caller grants |
 |---|---|---|
-| `gates.yml` | actionlint and zizmor on the workflows, typos on the text, dependency review with a license allow-list, Conventional Commits pull request titles; optional axe, Lighthouse CI and broken-link gates on the built site | `contents: read`, `pull-requests: read` |
+| `gates.yml` | actionlint and zizmor on the workflows, typos on the text, dependency review with a license allow-list, Conventional Commits pull request titles; optional axe, Lighthouse CI and broken-link gates on the built site; with `pr-body`, the pull request body | `contents: read`, `pull-requests: read` |
 | `codeql.yml` | CodeQL advanced setup for a JSON list of languages | `security-events: write`, `contents: read`, `actions: read` |
 | `release-please.yml` | release-please with the release GitHub App token: one release pull request, then the tag and the GitHub Release | `contents: write`, `pull-requests: write`, `issues: write` |
 | `pin-auto-merge.yml` | turns on auto-merge for Dependabot pull requests that change only the pins of this repository | `contents: write`, `pull-requests: write` |
@@ -23,6 +23,8 @@ Shared GitHub Actions workflows that give a repository its pull-request gates, C
 A repository that publishes to npm copies `release-npm.yml` as its `release.yml` instead of `release.yml`. A new package needs its trusted publisher set before its first release ([Publishing to npm](docs/ci-conventions.md#publishing-to-npm)).
 
 A repository with a Pages site copies `pages.yml` and needs the Pages source "GitHub Actions" ([Publishing to Pages](docs/ci-conventions.md#publishing-to-pages)).
+
+The pull request and issue templates of every owner come from [`templates/community/`](templates/community/), synced into each `<owner>/.github` by `scripts/sync-community.sh` ([Community templates](docs/ci-conventions.md#community-templates)).
 
 Inputs, defaults and the rules a caller follows are in [docs/ci-conventions.md](docs/ci-conventions.md).
 

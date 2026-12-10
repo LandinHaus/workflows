@@ -36,6 +36,7 @@ jobs:
       site-urls: |
         /
         /about.html
+      pr-body: true
 
   codeql:
     permissions:

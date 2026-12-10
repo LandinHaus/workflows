@@ -52,7 +52,9 @@ on:
       pr-title-only:
         type: boolean
         default: false
-        description: Run only the pull request title check, for a repository that runs no other gate yet.
+        description: >-
+          Run only the pull request title check, for a repository that runs no other gate yet. The body check runs
+          whenever pr-body is true.
       a11y:
         type: boolean
         default: false
@@ -91,6 +93,12 @@ on:
         type: number
         default: 300
         description: Most KiB of scripts each URL transfers.
+      pr-body:
+        type: boolean
+        default: false
+        description: >-
+          Check that a pull request not opened by a bot has the template's required headings and, on a branch named
+          <type>/<issue>-..., closes that issue.
 
 permissions: {}
 
@@ -286,3 +294,46 @@ jobs:
             echo "::error::broken internal links, listed in the job summary"
             exit 1
           fi
+
+  # The headings are the ones the community pull request template (templates/community/) and the pull request
+  # bodies CedarLoom agents write have in common. The body is read from the API, so a rerun sees the current one.
+  pr-body:
+    if: ${{ inputs.pr-body }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      # Bots (Dependabot, release-please, github-actions) open pull requests without the template.
+      - if: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          set -eu
+          body=$(gh api "repos/$REPO/pulls/$NUMBER" --jq '.body // ""' | tr -d '\r')
+          missing=''
+          for heading in 'What changed' 'Why' 'Linked issue' 'Risk and revert'; do
+            grep -Eq "^##[[:space:]]+${heading}[[:space:]]*\$" <<< "$body" || missing="$missing, ## $heading"
+          done
+          failed=0
+          if [ -n "$missing" ]; then
+            echo "::error title=Pull request body::The body lacks the headings ${missing#, }. Add each as its own line, with its section from the pull request template, and save: the check reruns on the edit."
+            failed=1
+          fi
+          if [[ $BRANCH =~ ^[a-z]+/([0-9]+)- ]]; then
+            issue=${BASH_REMATCH[1]}
+            # shellcheck disable=SC2016 # GraphQL variables, not shell
+            closes=$(gh api graphql -f owner="${REPO%/*}" -f name="${REPO#*/}" -F number="$NUMBER" -f query='
+              query($owner: String!, $name: String!, $number: Int!) {
+                repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+                  closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } } } } }' \
+              --jq '.data.repository.pullRequest.closingIssuesReferences.nodes[] | "\(.repository.nameWithOwner)#\(.number)"')
+            if ! grep -Fxq "$REPO#$issue" <<< "$closes"; then
+              echo "::error title=Linked issue::The branch $BRANCH names issue #$issue, but this pull request does not close it. Add the line 'Closes #$issue' under ## Linked issue and save, or rename the branch if it names the wrong issue."
+              failed=1
+            fi
+          fi
+          exit "$failed"
