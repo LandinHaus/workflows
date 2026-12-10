@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/LandinHaus/workflows/compare/v0.5.0...v0.6.0) (2026-12-10)
+
+
+### Features
+
+* add caller inputs to gates, release-please and pages ([#34](https://github.com/LandinHaus/workflows/issues/34)) ([1663a2a](https://github.com/LandinHaus/workflows/commit/1663a2adc27c0ed6c4fdbccc62fa2a07ed34641e))
+* add optional a11y, perf and links gates to gates.yml ([#39](https://github.com/LandinHaus/workflows/issues/39)) ([b421b5b](https://github.com/LandinHaus/workflows/commit/b421b5b5802a201e57d30282a742011360a34f4a))
+
 ## [0.5.0](https://github.com/LandinHaus/workflows/compare/v0.4.0...v0.5.0) (2026-12-09)
 
 
