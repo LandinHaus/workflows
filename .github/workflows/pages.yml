@@ -19,6 +19,10 @@ on:
         type: string
         default: '^v[0-9]+[.][0-9]+[.][0-9]+$'
         description: Regular expression (jq test) a release tag matches; the newest published release that matches is the root.
+      include-prereleases:
+        type: boolean
+        default: false
+        description: Let a published prerelease be the newest release; false picks only full releases.
       build-command:
         type: string
         required: true
@@ -51,11 +55,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG_PATTERN: ${{ inputs.tag-pattern }}
+          INCLUDE_PRERELEASES: ${{ inputs.include-prereleases }}
         run: |
           set -euo pipefail
           tag=$(gh release list --repo "$REPO" --limit 1000 --json tagName,publishedAt,isDraft,isPrerelease \
-            | jq -r --arg pattern "$TAG_PATTERN" \
-              '[.[] | select(((.isDraft or .isPrerelease) | not) and (.tagName | test($pattern)))] | sort_by(.publishedAt) | last | .tagName // empty')
+            | jq -r --arg pattern "$TAG_PATTERN" --argjson pre "$INCLUDE_PRERELEASES" \
+              '[.[] | select((.isDraft | not) and ($pre or (.isPrerelease | not)) and (.tagName | test($pattern)))] | sort_by(.publishedAt) | last | .tagName // empty')
           if [ -z "$tag" ]; then
             echo "::error::no published release whose tag matches $TAG_PATTERN"
             exit 1

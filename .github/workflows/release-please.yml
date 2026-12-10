@@ -1,8 +1,10 @@
 name: Release
 
 # Reusable: release-please keeps one release pull request open from the Conventional Commits on main (the caller's
-# release-please-config.json); merging it tags the version and creates the GitHub Release. The caller grants
-# `contents`, `pull-requests` and `issues` write.
+# release-please-config.json); merging it tags the version and creates the GitHub Release, unless
+# `skip-github-release` leaves both to the caller's own job. The outputs `released`, `tag` and `version` name the
+# release this run created, for a later job of the caller. The caller grants `contents`, `pull-requests` and `issues`
+# write.
 #
 # The release pull request opens with a GitHub App token when `app-client-id` is set, so its required checks run
 # without approval (a pull request changed with GITHUB_TOKEN starts no runs until someone approves them). Without it
@@ -14,6 +16,20 @@ on:
         type: string
         default: ''
         description: The release GitHub App's client ID; empty uses GITHUB_TOKEN.
+      skip-github-release:
+        type: boolean
+        default: false
+        description: Create no tag and no GitHub Release, only the release pull request; the caller's own job releases.
+    outputs:
+      released:
+        description: true when this run created a release; empty with skip-github-release.
+        value: ${{ jobs.release-please.outputs.released }}
+      tag:
+        description: Tag of the created release, of the root package when it released, else of the first released path.
+        value: ${{ jobs.release-please.outputs.tag }}
+      version:
+        description: Version of that release, for example 1.2.3.
+        value: ${{ jobs.release-please.outputs.version }}
     secrets:
       # Passed by name by the caller; the value comes from the environment `release` this job runs in.
       RELEASE_APP_PRIVATE_KEY:
@@ -35,6 +51,10 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+    outputs:
+      released: ${{ steps.release.outputs.releases_created }}
+      tag: ${{ steps.created.outputs.tag }}
+      version: ${{ steps.created.outputs.version }}
     steps:
       - id: app-token
         if: ${{ inputs.app-client-id != '' }}
@@ -45,6 +65,19 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-issues: write
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
           token: ${{ steps.app-token.outputs.token || github.token }}
+          skip-github-release: ${{ inputs.skip-github-release }}
+      # release-please names the root package's outputs `tag_name` and `version`, every other path's `<path>--tag_name`.
+      - id: created
+        if: ${{ steps.release.outputs.releases_created == 'true' }}
+        env:
+          OUTPUTS: ${{ toJSON(steps.release.outputs) }}
+        run: |
+          set -euo pipefail
+          path=$(jq -r '.paths_released | fromjson | if index(".") then "." else .[0] // empty end' <<< "$OUTPUTS")
+          [ -n "$path" ] || { echo "::error::release-please reported a release but no path"; exit 1; }
+          prefix=$([ "$path" = . ] || printf '%s--' "$path")
+          jq -r --arg p "$prefix" '"tag=\(.[$p + "tag_name"] // "")", "version=\(.[$p + "version"] // "")"' <<< "$OUTPUTS" >> "$GITHUB_OUTPUT"
