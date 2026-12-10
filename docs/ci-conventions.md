@@ -29,7 +29,7 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 - `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, edited, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). `edited` reruns the title check after a title change. Steps that need a pull request skip on the other events and their job still reports.
 - The weekly run lets CodeQL apply new queries and zizmor's online audits report new advisories for pinned actions on code that did not change. GitHub turns a schedule off in a public repository after 60 days without activity (https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - Every workflow starts with `permissions: {}` and grants per job what that job needs. A called workflow can only lower the permissions its caller grants, so the caller grants the union the called jobs need (the table in the README).
-- Every job sets `timeout-minutes` (gates 5, CodeQL 30, npm publish 20, Pages build 30 and deploy 10).
+- Every job sets `timeout-minutes` (gates 5, the site gates of `gates.yml` 20, CodeQL 30, npm publish 20, Pages build 30 and deploy 10).
 - Pull request runs cancel superseded runs; runs on `main` never cancel: `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`.
 - `actions/checkout` runs with `persist-credentials: false`.
 - Secrets are passed by name; `secrets: inherit` does not cross owners.
@@ -45,7 +45,7 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 - Accepted risk: a compromised release of `LandinHaus/workflows` reaches every caller without a review, after the 3-day cooldown. Immutable releases, SHA pins, zizmor and the rule that only the owner changes workflow files limit it.
 - zizmor's `dependabot-cooldown` audit asks for 7 days. `gates.yml` writes a zizmor config with 3 days when the repository has none; a repository with its own `zizmor.yml` sets `rules.dependabot-cooldown.config.days: 3` there.
 - Auto-merge turned on with `GITHUB_TOKEN` merges as `github-actions[bot]`, and GitHub starts no workflow for events caused by that token, so the pin merge itself runs no push workflow on `main`; the next push runs CI and release-please over it, and the weekly run runs CI (expected from GitHub's documentation, not yet observed).
-- Manual bumps, which Dependabot does not see: the actionlint image digest (in `gates.yml` and in the `templates` job of `ci.yml`) and the zizmor version (in `gates.yml`).
+- Manual bumps, which Dependabot does not see: the actionlint image digest (in `gates.yml` and in the `templates` job of `ci.yml`), the zizmor version (in `gates.yml`), and the exact npm versions of `@axe-core/cli`, `@lhci/cli` and `linkinator` that the site gates run through `npx` (in `gates.yml`), each at least 3 days old like the Dependabot cooldown.
 
 ## Inputs
 
@@ -61,6 +61,15 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 | `typos-config` | empty | path to a typos config; empty lets typos find `_typos.toml` |
 | `dependency-review` | `true` | dependency review on pull requests; `false` only in a private repository without GitHub Code Security (section Private repositories) |
 | `pr-title-only` | `false` | `true` runs only the pull request title check, for a repository that runs no other gate yet (section Title check alone); the body check still runs when `pr-body` is `true` |
+| `a11y` | `false` | `true` runs axe on `site-urls` of the built site and fails on a serious or critical violation (section Site gates) |
+| `perf` | `false` | `true` runs Lighthouse CI on `site-urls` of the built site and fails when a page misses a `perf-` budget |
+| `links` | `false` | `true` checks every HTML page of the built site for broken internal links |
+| `site-build-command` | empty | shell command that builds the site from the repository root, for example `npm ci --ignore-scripts && npm run build`; empty runs no build, for a site that is committed as built |
+| `site-output` | empty | folder of the built site, relative to the repository root, for example `build`; needed when `a11y`, `perf` or `links` is `true` |
+| `site-urls` | `/` | paths of the built site that `a11y` and `perf` audit, one per line, each starting with `/`, for example `/about.html` |
+| `perf-min-score` | `0.9` | lowest Lighthouse performance score, 0 to 1, of each URL (the median of 3 runs; the size budgets use the same run) |
+| `perf-max-total-kib` | `1600` | most KiB each URL transfers in all |
+| `perf-max-script-kib` | `300` | most KiB of scripts each URL transfers |
 | `pr-body` | `false` | `true` checks the body of a pull request not opened by a bot against the community template (section Pull request body) |
 
 A gates call whose titles carry no em dash and no emoji (this repository's `ci.yml` passes the same pattern):
@@ -182,6 +191,37 @@ jobs:
     with:
       pr-title-only: true
 ```
+
+## Site gates
+
+`a11y`, `perf` and `links` are off by default. With any of them on, the job `site` of `gates.yml` runs `site-build-command`, serves `site-output` on `127.0.0.1` with Python's `http.server`, and runs each gate that is on against it, never against a deployed site. Each gate runs when an earlier one failed, and each lists its findings in the job summary with the page, the rule or budget and a link to its explanation.
+
+- `a11y`: `@axe-core/cli` with the runner's Chrome and ChromeDriver, on each of `site-urls`. A serious or critical violation fails; moderate and minor ones do not.
+- `perf`: `@lhci/cli` (`collect` with 3 runs per URL, then `assert`), on each of `site-urls`, with the performance score and the `resource-summary` total and script transfer sizes as budgets.
+- `links`: `linkinator` on every `*.html` file under `site-output`. Every link outside the local server is skipped, so external links are not checked.
+- The server maps a path to a file: `/about.html` and `/docs/` (its `index.html`) resolve; `/about` and a folder without `index.html` answer 404. A site whose links leave out `.html` fails `links`.
+- The tools run through `npx` with exact versions, from the runner's temporary folder, without install scripts and on Node 24; the caller's `.npmrc` and `lighthouserc` do not apply. Their own dependencies are not pinned.
+
+A site call next to the usual gates, for a site that builds into `build`:
+
+```yaml
+jobs:
+  gates:
+    permissions: { contents: read, pull-requests: read }
+    uses: LandinHaus/workflows/.github/workflows/gates.yml@<release-sha> # <version>
+    with:
+      a11y: true
+      perf: true
+      links: true
+      site-build-command: npm ci --ignore-scripts && npm run build
+      site-output: build
+      site-urls: |
+        /
+        /docs/
+      perf-max-script-kib: 200
+```
+
+This repository's `ci.yml` runs the three gates on `test/site`, which passes them. `test/site-broken` fails each of them: a button without a name (axe `button-name`, critical), a link to a missing page, and a script that blocks the main thread for 3 seconds (performance score about 0.56). To see it fail, set `site-output: test/site-broken` and `site-urls: /` in a branch.
 
 ## Pull request body
 

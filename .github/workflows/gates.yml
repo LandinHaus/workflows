@@ -55,6 +55,44 @@ on:
         description: >-
           Run only the pull request title check, for a repository that runs no other gate yet. The body check runs
           whenever pr-body is true.
+      a11y:
+        type: boolean
+        default: false
+        description: Run axe on site-urls of the built site; fails on a serious or critical violation.
+      perf:
+        type: boolean
+        default: false
+        description: Run Lighthouse CI on site-urls of the built site; fails when a perf budget is missed.
+      links:
+        type: boolean
+        default: false
+        description: Check every HTML page of the built site for broken internal links.
+      site-build-command:
+        type: string
+        default: ''
+        description: >-
+          Shell command that builds the site from the repository root for the a11y, perf and links gates, for example
+          npm ci --ignore-scripts && npm run build; empty runs no build.
+      site-output:
+        type: string
+        default: ''
+        description: Folder of the built site, relative to the repository root; needed when a11y, perf or links is on.
+      site-urls:
+        type: string
+        default: /
+        description: Paths of the built site that a11y and perf audit, one per line, each starting with /.
+      perf-min-score:
+        type: number
+        default: 0.9
+        description: Lowest Lighthouse performance score (0 to 1) each URL reaches.
+      perf-max-total-kib:
+        type: number
+        default: 1600
+        description: Most KiB each URL transfers in all.
+      perf-max-script-kib:
+        type: number
+        default: 300
+        description: Most KiB of scripts each URL transfers.
       pr-body:
         type: boolean
         default: false
@@ -130,6 +168,132 @@ jobs:
         with:
           types: ${{ inputs.pr-title-types }}
           subjectPattern: ${{ inputs.pr-title-subject-pattern }}
+
+  # The a11y, perf and links gates, against the caller's own build output served on 127.0.0.1, never a deployed site.
+  # Each gate step runs when an earlier one failed, so one run reports every gate. The tools run from runner.temp, out
+  # of reach of the caller's .npmrc and lighthouserc; their exact versions are bumped by hand.
+  site:
+    if: ${{ (inputs.a11y || inputs.perf || inputs.links) && !inputs.pr-title-only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      SITE: http://127.0.0.1:8737
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build the site
+        env:
+          BUILD_COMMAND: ${{ inputs.site-build-command }}
+        run: |
+          if [ -n "$BUILD_COMMAND" ]; then
+            bash -euo pipefail -c "$BUILD_COMMAND"
+          fi
+      - id: serve
+        name: Serve the site
+        env:
+          OUTPUT: ${{ inputs.site-output }}
+        run: |
+          set -euo pipefail
+          if [ -z "$OUTPUT" ] || [ ! -d "$OUTPUT" ]; then
+            echo "::error::site-output names no folder of the built site: '$OUTPUT'"
+            exit 1
+          fi
+          # A folder without index.html answers 404, as on a static host, not with a listing.
+          nohup python3 -c 'import functools, http.server as h, sys
+          class H(h.SimpleHTTPRequestHandler):
+              def list_directory(self, path):
+                  self.send_error(404)
+          h.ThreadingHTTPServer(("127.0.0.1", 8737), functools.partial(H, directory=sys.argv[1])).serve_forever()' "$OUTPUT" > /dev/null 2>&1 &
+          for _ in $(seq 50); do curl -s -o /dev/null "$SITE/" && exit 0; sleep 0.2; done
+          echo "::error::the site server did not start"
+          exit 1
+      - if: ${{ !cancelled() && steps.serve.outcome == 'success' && inputs.a11y }}
+        name: a11y (axe)
+        working-directory: ${{ runner.temp }}
+        env:
+          npm_config_ignore_scripts: 'true'
+          URLS: ${{ inputs.site-urls }}
+        run: |
+          set -euo pipefail
+          urls=()
+          while read -r path; do
+            [ -z "$path" ] && continue
+            [[ "$path" == /* ]] || { echo "::error::site-urls entry does not start with /: $path"; exit 1; }
+            urls+=("$SITE$path")
+          done <<< "$URLS"
+          npx --yes @axe-core/cli@4.14.1 "${urls[@]}" --chromedriver-path "$CHROMEWEBDRIVER/chromedriver" --stdout > axe.json
+          rows=$(jq -r --arg site "$SITE" '.[] | (.url | ltrimstr($site)) as $page | .violations[]
+            | select(.impact == "serious" or .impact == "critical")
+            | "| `\($page)` | `\(.id)` (\(.impact)) on \(.nodes | length) element(s) | [\(.help)](\(.helpUrl)) |"' axe.json)
+          if [ -n "$rows" ]; then
+            printf '### a11y: serious or critical axe violations\n\n| Page | Rule | Explanation |\n|---|---|---|\n%s\n\n' "$rows" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::axe found serious or critical violations, listed in the job summary"
+            exit 1
+          fi
+      - if: ${{ !cancelled() && steps.serve.outcome == 'success' && inputs.perf }}
+        name: perf (Lighthouse CI)
+        working-directory: ${{ runner.temp }}
+        env:
+          npm_config_ignore_scripts: 'true'
+          URLS: ${{ inputs.site-urls }}
+          MIN_SCORE: ${{ inputs.perf-min-score }}
+          MAX_TOTAL_KIB: ${{ inputs.perf-max-total-kib }}
+          MAX_SCRIPT_KIB: ${{ inputs.perf-max-script-kib }}
+        run: |
+          set -euo pipefail
+          jq -n --arg site "$SITE" --arg urls "$URLS" --argjson score "$MIN_SCORE" \
+            --argjson total "$MAX_TOTAL_KIB" --argjson script "$MAX_SCRIPT_KIB" '{ci: {
+              collect: {url: [$urls | split("\n")[] | select(. != "") | $site + .]},
+              assert: {assertions: {
+                "categories:performance": ["error", {minScore: $score, aggregationMethod: "median-run"}],
+                "resource-summary:total:size": ["error", {maxNumericValue: ($total * 1024), aggregationMethod: "median-run"}],
+                "resource-summary:script:size": ["error", {maxNumericValue: ($script * 1024), aggregationMethod: "median-run"}]}}}}' > lighthouserc.json
+          if jq -e --arg site "$SITE" '.ci.collect.url[] | select(startswith($site + "/") | not)' lighthouserc.json > /dev/null; then
+            echo "::error::a site-urls entry does not start with /"
+            exit 1
+          fi
+          npx --yes @lhci/cli@0.16.1 collect --config=lighthouserc.json
+          if ! npx --yes @lhci/cli@0.16.1 assert --config=lighthouserc.json; then
+            rows=$(jq -r --arg site "$SITE" '.[] | select(.passed | not)
+              | (if .auditId == "categories" then "https://developer.chrome.com/docs/lighthouse/performance/performance-scoring"
+                 else "https://developer.chrome.com/docs/lighthouse/performance/resource-summary" end) as $doc
+              | "| `\(.url | ltrimstr($site))` | `\(.auditId):\(.auditProperty // "")` \(.name) \(.expected), actual \(.actual) | [Lighthouse: \(.auditId)](\($doc)) |"' \
+              .lighthouseci/assertion-results.json)
+            printf '### perf: missed Lighthouse budgets\n\n| Page | Budget | Explanation |\n|---|---|---|\n%s\n\n' "$rows" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Lighthouse budgets missed, listed in the job summary"
+            exit 1
+          fi
+      - if: ${{ !cancelled() && steps.serve.outcome == 'success' && inputs.links }}
+        name: links (linkinator)
+        working-directory: ${{ runner.temp }}
+        env:
+          npm_config_ignore_scripts: 'true'
+          OUTPUT: ${{ github.workspace }}/${{ inputs.site-output }}
+        run: |
+          set -euo pipefail
+          mapfile -t pages < <(cd "$OUTPUT" && find . -type f -name '*.html' | sed "s#^\.#$SITE#" | sort)
+          if [ "${#pages[@]}" -eq 0 ]; then
+            echo "::error::the built site has no HTML page"
+            exit 1
+          fi
+          # Internal links only: every URL outside the local server is skipped.
+          # linkinator exits 1 on a broken link; links.json without a links list means it did not run.
+          npx --yes linkinator@8.1.0 "${pages[@]}" --skip "^(?!${SITE//./\\.}/)" --format json > links.json || true
+          jq -e '.links' links.json > /dev/null
+          rows=$(jq -r --arg site "$SITE" '.links[] | select(.state == "BROKEN")
+            | "| `\(.parent | ltrimstr($site))` | broken link `\(.url | ltrimstr($site))`, status \(.status) | [HTTP \(.status)](https://developer.mozilla.org/docs/Web/HTTP/Reference/Status/\(.status)) |"' links.json)
+          if [ -n "$rows" ]; then
+            printf '### links: broken internal links\n\n| Page | Link | Explanation |\n|---|---|---|\n%s\n\n' "$rows" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::broken internal links, listed in the job summary"
+            exit 1
+          fi
 
   # The headings are the ones the community pull request template (templates/community/) and the pull request
   # bodies CedarLoom agents write have in common. The body is read from the API, so a rerun sees the current one.
