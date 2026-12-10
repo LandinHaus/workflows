@@ -1,6 +1,6 @@
 name: CI
 
-# This repository runs the gates it publishes, from the same commit (`./` calls), plus the template check.
+# This repository runs the gates it publishes, from the same commit (`./` calls), plus the template and site-broken checks.
 # `edited` reruns the run when a pull request title changes, so a corrected title turns `check` green without a push.
 on:
   push:
@@ -27,8 +27,8 @@ jobs:
     with:
       # Titles become squash commits and changelog lines: no em dash or emoji.
       pr-title-subject-pattern: ^[^\u2014\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\uD83C-\uD83E]+$
-      # The site gates against the fixture that passes them; test/site-broken fails each of them
-      # (docs/ci-conventions.md, Site gates).
+      # The site gates against the fixture that passes them; the job site-broken proves each of them fails on
+      # test/site-broken.
       a11y: true
       perf: true
       links: true
@@ -66,9 +66,76 @@ jobs:
           done
           docker run --rm -v "$PWD:/repo" -w /repo docker.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color .github/workflows/template-*.yml
 
+  # A called workflow cannot be allowed to fail, so this job reads the serve and gate run blocks and the input defaults
+  # of the site job from gates.yml of this commit and runs them on test/site-broken. Each gate has to exit 1 with its
+  # expected finding, so a tool bump that lets a gate pass everything fails here.
+  site-broken:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Read the site job of gates.yml
+        run: |
+          set -euo pipefail
+          site='.jobs.site'
+          run() { yq -e "$site.steps[] | select($1) | .run" .github/workflows/gates.yml > "$RUNNER_TEMP/$2.sh"; }
+          run '.id == "serve"' serve
+          run '.name == "a11y (axe)"' a11y
+          run '.name == "perf (Lighthouse CI)"' perf
+          run '.name == "links (linkinator)"' links
+          put() {
+            local value
+            value=$(yq -e "$2" .github/workflows/gates.yml)
+            printf '%s<<END_OF_VALUE\n%s\nEND_OF_VALUE\n' "$1" "$value" >> "$GITHUB_ENV"
+          }
+          put SITE "$site.env.SITE"
+          default='.on.workflow_call.inputs'
+          put URLS "$default.site-urls.default"
+          put MIN_SCORE "$default.perf-min-score.default"
+          put MAX_TOTAL_KIB "$default.perf-max-total-kib.default"
+          put MAX_SCRIPT_KIB "$default.perf-max-script-kib.default"
+      - name: Serve test/site-broken
+        env:
+          OUTPUT: test/site-broken
+        run: bash --noprofile --norc -eo pipefail "$RUNNER_TEMP/serve.sh"
+      - name: Each gate fails with its finding
+        working-directory: ${{ runner.temp }}
+        env:
+          npm_config_ignore_scripts: 'true'
+          OUTPUT: ${{ github.workspace }}/test/site-broken
+        run: |
+          set -eu
+          failed=0
+          expect() {
+            local rc=0
+            GITHUB_STEP_SUMMARY="$1.md" bash --noprofile --norc -eo pipefail "$1.sh" < /dev/null || rc=$?
+            if [ -f "$1.md" ]; then cat "$1.md" >> "$GITHUB_STEP_SUMMARY"; fi
+            if [ "$rc" -ne 1 ]; then
+              echo "::error::$1 exited $rc, expected 1"
+              failed=1
+            elif ! grep -qF -- "$2" "$1.md"; then
+              echo "::error::$1 did not report $2"
+              failed=1
+            else
+              echo "$1 failed as expected with $2"
+            fi
+          }
+          expect a11y button-name
+          expect perf categories:performance
+          expect links /missing.html
+          exit "$failed"
+
   check:
     if: always()
-    needs: [gates, templates]
+    needs: [gates, templates, site-broken]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
