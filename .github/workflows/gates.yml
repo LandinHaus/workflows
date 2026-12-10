@@ -172,7 +172,6 @@ jobs:
       contents: read
     env:
       SITE: http://127.0.0.1:8737
-      npm_config_ignore_scripts: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -180,6 +179,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Build the site
         env:
           BUILD_COMMAND: ${{ inputs.site-build-command }}
@@ -197,14 +197,20 @@ jobs:
             echo "::error::site-output names no folder of the built site: '$OUTPUT'"
             exit 1
           fi
-          nohup python3 -m http.server 8737 --bind 127.0.0.1 --directory "$OUTPUT" > /dev/null 2>&1 &
-          for _ in $(seq 50); do curl -sf -o /dev/null "$SITE/" && exit 0; sleep 0.2; done
+          # A folder without index.html answers 404, as on a static host, not with a listing.
+          nohup python3 -c 'import functools, http.server as h, sys
+          class H(h.SimpleHTTPRequestHandler):
+              def list_directory(self, path):
+                  self.send_error(404)
+          h.ThreadingHTTPServer(("127.0.0.1", 8737), functools.partial(H, directory=sys.argv[1])).serve_forever()' "$OUTPUT" > /dev/null 2>&1 &
+          for _ in $(seq 50); do curl -s -o /dev/null "$SITE/" && exit 0; sleep 0.2; done
           echo "::error::the site server did not start"
           exit 1
       - if: ${{ !cancelled() && steps.serve.outcome == 'success' && inputs.a11y }}
         name: a11y (axe)
         working-directory: ${{ runner.temp }}
         env:
+          npm_config_ignore_scripts: 'true'
           URLS: ${{ inputs.site-urls }}
         run: |
           set -euo pipefail
@@ -227,6 +233,7 @@ jobs:
         name: perf (Lighthouse CI)
         working-directory: ${{ runner.temp }}
         env:
+          npm_config_ignore_scripts: 'true'
           URLS: ${{ inputs.site-urls }}
           MIN_SCORE: ${{ inputs.perf-min-score }}
           MAX_TOTAL_KIB: ${{ inputs.perf-max-total-kib }}
@@ -237,15 +244,15 @@ jobs:
             --argjson total "$MAX_TOTAL_KIB" --argjson script "$MAX_SCRIPT_KIB" '{ci: {
               collect: {url: [$urls | split("\n")[] | select(. != "") | $site + .]},
               assert: {assertions: {
-                "categories:performance": ["error", {minScore: $score}],
-                "resource-summary:total:size": ["error", {maxNumericValue: ($total * 1024)}],
-                "resource-summary:script:size": ["error", {maxNumericValue: ($script * 1024)}]}}}}' > lighthouserc.json
+                "categories:performance": ["error", {minScore: $score, aggregationMethod: "median-run"}],
+                "resource-summary:total:size": ["error", {maxNumericValue: ($total * 1024), aggregationMethod: "median-run"}],
+                "resource-summary:script:size": ["error", {maxNumericValue: ($script * 1024), aggregationMethod: "median-run"}]}}}}' > lighthouserc.json
           if jq -e --arg site "$SITE" '.ci.collect.url[] | select(startswith($site + "/") | not)' lighthouserc.json > /dev/null; then
             echo "::error::a site-urls entry does not start with /"
             exit 1
           fi
-          npx --yes @lhci/cli@0.17.0 collect --config=lighthouserc.json
-          if ! npx --yes @lhci/cli@0.17.0 assert --config=lighthouserc.json; then
+          npx --yes @lhci/cli@0.16.1 collect --config=lighthouserc.json
+          if ! npx --yes @lhci/cli@0.16.1 assert --config=lighthouserc.json; then
             rows=$(jq -r --arg site "$SITE" '.[] | select(.passed | not)
               | (if .auditId == "categories" then "https://developer.chrome.com/docs/lighthouse/performance/performance-scoring"
                  else "https://developer.chrome.com/docs/lighthouse/performance/resource-summary" end) as $doc
@@ -259,6 +266,7 @@ jobs:
         name: links (linkinator)
         working-directory: ${{ runner.temp }}
         env:
+          npm_config_ignore_scripts: 'true'
           OUTPUT: ${{ github.workspace }}/${{ inputs.site-output }}
         run: |
           set -euo pipefail

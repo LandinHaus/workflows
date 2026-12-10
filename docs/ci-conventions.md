@@ -45,7 +45,7 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 - Accepted risk: a compromised release of `LandinHaus/workflows` reaches every caller without a review, after the 3-day cooldown. Immutable releases, SHA pins, zizmor and the rule that only the owner changes workflow files limit it.
 - zizmor's `dependabot-cooldown` audit asks for 7 days. `gates.yml` writes a zizmor config with 3 days when the repository has none; a repository with its own `zizmor.yml` sets `rules.dependabot-cooldown.config.days: 3` there.
 - Auto-merge turned on with `GITHUB_TOKEN` merges as `github-actions[bot]`, and GitHub starts no workflow for events caused by that token, so the pin merge itself runs no push workflow on `main`; the next push runs CI and release-please over it, and the weekly run runs CI (expected from GitHub's documentation, not yet observed).
-- Manual bumps, which Dependabot does not see: the actionlint image digest (in `gates.yml` and in the `templates` job of `ci.yml`) the zizmor version (in `gates.yml`), and the exact npm versions of `@axe-core/cli`, `@lhci/cli` and `linkinator` that the site gates run through `npx` (in `gates.yml`).
+- Manual bumps, which Dependabot does not see: the actionlint image digest (in `gates.yml` and in the `templates` job of `ci.yml`), the zizmor version (in `gates.yml`), and the exact npm versions of `@axe-core/cli`, `@lhci/cli` and `linkinator` that the site gates run through `npx` (in `gates.yml`), each at least 3 days old like the Dependabot cooldown.
 
 ## Inputs
 
@@ -67,7 +67,7 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 | `site-build-command` | empty | shell command that builds the site from the repository root, for example `npm ci --ignore-scripts && npm run build`; empty runs no build, for a site that is committed as built |
 | `site-output` | empty | folder of the built site, relative to the repository root, for example `build`; needed when `a11y`, `perf` or `links` is `true` |
 | `site-urls` | `/` | paths of the built site that `a11y` and `perf` audit, one per line, each starting with `/`, for example `/about.html` |
-| `perf-min-score` | `0.9` | lowest Lighthouse performance score, 0 to 1, of each URL (median of 3 runs) |
+| `perf-min-score` | `0.9` | lowest Lighthouse performance score, 0 to 1, of each URL (the median of 3 runs; the size budgets use the same run) |
 | `perf-max-total-kib` | `1600` | most KiB each URL transfers in all |
 | `perf-max-script-kib` | `300` | most KiB of scripts each URL transfers |
 
@@ -198,7 +198,7 @@ jobs:
 - `a11y`: `@axe-core/cli` with the runner's Chrome and ChromeDriver, on each of `site-urls`. A serious or critical violation fails; moderate and minor ones do not.
 - `perf`: `@lhci/cli` (`collect` with 3 runs per URL, then `assert`), on each of `site-urls`, with the performance score and the `resource-summary` total and script transfer sizes as budgets.
 - `links`: `linkinator` on every `*.html` file under `site-output`. Every link outside the local server is skipped, so external links are not checked.
-- The server maps a path to a file, as GitHub Pages does without clean URLs: `/about.html` and `/docs/` (its `index.html`) resolve, `/about` does not. A site whose links leave out `.html` builds them with the extension or fails `links`.
+- The server maps a path to a file: `/about.html` and `/docs/` (its `index.html`) resolve; `/about` and a folder without `index.html` answer 404. A site whose links leave out `.html` fails `links`.
 - The tools run through `npx` with exact versions, from the runner's temporary folder, without install scripts and on Node 24; the caller's `.npmrc` and `lighthouserc` do not apply. Their own dependencies are not pinned.
 
 A site call next to the usual gates, for a site that builds into `build`:
