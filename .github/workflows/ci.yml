@@ -27,6 +27,15 @@ jobs:
     with:
       # Titles become squash commits and changelog lines: no em dash or emoji.
       pr-title-subject-pattern: ^[^\u2014\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\uD83C-\uD83E]+$
+      # The site gates against the fixture that passes them; test/site-broken fails each of them
+      # (docs/ci-conventions.md, Site gates).
+      a11y: true
+      perf: true
+      links: true
+      site-output: test/site
+      site-urls: |
+        /
+        /about.html
 
   codeql:
     permissions:

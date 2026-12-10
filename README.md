@@ -7,7 +7,7 @@ Shared GitHub Actions workflows that give a repository its pull-request gates, C
 
 | Workflow | What it does | Caller grants |
 |---|---|---|
-| `gates.yml` | actionlint and zizmor on the workflows, typos on the text, dependency review with a license allow-list, Conventional Commits pull request titles | `contents: read`, `pull-requests: read` |
+| `gates.yml` | actionlint and zizmor on the workflows, typos on the text, dependency review with a license allow-list, Conventional Commits pull request titles; optional axe, Lighthouse CI and broken-link gates on the built site | `contents: read`, `pull-requests: read` |
 | `codeql.yml` | CodeQL advanced setup for a JSON list of languages | `security-events: write`, `contents: read`, `actions: read` |
 | `release-please.yml` | release-please with the release GitHub App token: one release pull request, then the tag and the GitHub Release | `contents: write`, `pull-requests: write`, `issues: write` |
 | `pin-auto-merge.yml` | turns on auto-merge for Dependabot pull requests that change only the pins of this repository | `contents: write`, `pull-requests: write` |

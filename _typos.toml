@@ -4,3 +4,4 @@ locale = "en-us"
 
 [default.extend-words]
 alls = "alls" # re-actors/alls-green
+axe = "axe" # the accessibility engine
