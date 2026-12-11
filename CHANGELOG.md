@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/LandinHaus/workflows/compare/v0.7.0...v0.7.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* a failed site server start prints its output ([#43](https://github.com/LandinHaus/workflows/issues/43)) ([bedc90e](https://github.com/LandinHaus/workflows/commit/bedc90eea9cf6d1dda462972be2feb48f349d009))
+
 ## [0.7.0](https://github.com/LandinHaus/workflows/compare/v0.6.0...v0.7.0) (2026-12-10)
 
 
