@@ -210,9 +210,10 @@ jobs:
           class H(h.SimpleHTTPRequestHandler):
               def list_directory(self, path):
                   self.send_error(404)
-          h.ThreadingHTTPServer(("127.0.0.1", 8737), functools.partial(H, directory=sys.argv[1])).serve_forever()' "$OUTPUT" > /dev/null 2>&1 &
+          h.ThreadingHTTPServer(("127.0.0.1", 8737), functools.partial(H, directory=sys.argv[1])).serve_forever()' "$OUTPUT" > "$RUNNER_TEMP/site-server.log" 2>&1 &
           for _ in $(seq 50); do curl -s -o /dev/null "$SITE/" && exit 0; sleep 0.2; done
-          echo "::error::the site server did not start"
+          echo "::error::the site server did not start; the last 50 lines of its output follow"
+          tail -n 50 "$RUNNER_TEMP/site-server.log"
           exit 1
       - if: ${{ !cancelled() && steps.serve.outcome == 'success' && inputs.a11y }}
         name: a11y (axe)

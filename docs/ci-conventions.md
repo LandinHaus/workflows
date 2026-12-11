@@ -200,6 +200,7 @@ jobs:
 - `perf`: `@lhci/cli` (`collect` with 3 runs per URL, then `assert`), on each of `site-urls`, with the performance score and the `resource-summary` total and script transfer sizes as budgets.
 - `links`: `linkinator` on every `*.html` file under `site-output`. Every link outside the local server is skipped, so external links are not checked.
 - The server maps a path to a file: `/about.html` and `/docs/` (its `index.html`) resolve; `/about` and a folder without `index.html` answer 404. A site whose links leave out `.html` fails `links`.
+- When the server does not start, for example because port 8737 is taken, the job prints the last 50 lines of the server's output, which it writes to the runner's temporary folder, outside `site-output`.
 - The tools run through `npx` with exact versions, from the runner's temporary folder, without install scripts and on Node 24; the caller's `.npmrc` and `lighthouserc` do not apply. Their own dependencies are not pinned.
 
 A site call next to the usual gates, for a site that builds into `build`:
