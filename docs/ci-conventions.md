@@ -222,7 +222,7 @@ jobs:
       perf-max-script-kib: 200
 ```
 
-This repository's `ci.yml` runs the three gates on `test/site`, which passes them. `test/site-broken` fails each of them: a button without a name (axe `button-name`, critical), a link to a missing page, and a script that blocks the main thread for 3 seconds (performance score about 0.56). To see it fail, set `site-output: test/site-broken` and `site-urls: /` in a branch.
+This repository's `ci.yml` runs the three gates on `test/site`, which passes them. `test/site-broken` fails each of them: a button without a name (axe `button-name`, critical), a link to a missing page, and a script that blocks the main thread for 3 seconds (performance score about 0.56). A called workflow cannot be allowed to fail, so the job `site-broken` of `ci.yml` reads the serve and gate run blocks and the input defaults of the job `site` from `gates.yml` of the same commit with `yq`, runs them on `test/site-broken`, and passes only when each gate exits 1 with its expected finding: `button-name` for `a11y`, the `categories:performance` score row for `perf` and `/missing.html` for `links`. `check` lists it in `needs`.
 
 ## Pull request body
 
