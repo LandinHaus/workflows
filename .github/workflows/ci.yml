@@ -135,8 +135,8 @@ jobs:
           expect links /missing.html
           exit "$failed"
 
-  # The tests-guard job of gates.yml passes on a clean change; this job runs its step on a scratch repository and passes
-  # only when each deleted test file, .only( and .skip( fails it and the label of an admin, and only of an admin, passes.
+  # The tests-guard job of gates.yml passes on this repository's own changes. This job runs its step on a scratch
+  # repository: each deleted test file, .only( and .skip( has to fail it, and only an admin's label may pass it.
   tests-guard:
     runs-on: ubuntu-latest
     timeout-minutes: 5

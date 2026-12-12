@@ -236,16 +236,26 @@ The error names what to add. The job reads the body from the API and reruns on `
 
 ## Tests guard
 
-With `tests-guard: true`, the job `tests-guard` runs the check the CedarLoom watcher makes before its own merge, so it holds for every merge path. It diffs the merge commit of the pull request against the base branch and fails, with an error on each file and line, when the change:
+With `tests-guard: true`, the job `tests-guard` runs the check the CedarLoom watcher makes before its own merge, so it holds for every merge path. It diffs the merge commit of the pull request against the base branch. It fails, with an error on each file and line, when the change:
 
 - deletes a test file. Renames are not detected, so a moved test file counts as deleted.
 - adds a line with `.only(` or `.skip(` to a test file.
 
 A test file is a JavaScript or TypeScript file (`.js`, `.cjs`, `.mjs`, `.jsx`, `.ts`, `.cts`, `.mts`, `.tsx`) named `*.test.*` or `*.spec.*`, or under a `test`, `tests` or `__tests__` folder. Removed assertions and deleted single tests pass: refactors change them on purpose.
 
-An intended change passes when an admin of the repository (the owner) adds the label `tests-change-approved`. The job reads the label's newest event and its author's role from the API, so a rerun of the job sees them; a label added by an account without the admin role does not count. The label event starts no run unless the caller's `pull_request` types include `labeled` and `unlabeled`; otherwise the owner reruns the failed job. The job needs no permission beyond the `contents: read` and `pull-requests: read` the caller grants.
+An intended change passes when an admin of the repository (the owner) adds the label `tests-change-approved`. A label added by an account without the admin role does not count. The job reads the label's newest event and its author's role from the API, so a rerun of the job sees them.
 
-This repository's `ci.yml` turns it on. A called workflow cannot be allowed to fail, so the job `tests-guard` of `ci.yml` runs `test/tests-guard/run.sh`: it reads the step from `gates.yml` of the same commit, runs it on pull requests built in a scratch repository with a stub for `gh`, and passes only when a clean change passes, each deleted test file, `.only(` and `.skip(` fails with its file and line, and only an admin's label passes. `check` lists it in `needs`.
+- The label approves the pull request, not a commit: later pushes pass too. The owner removes the label to withdraw it.
+- The label event starts no run unless the caller's `pull_request` types include `labeled` and `unlabeled`. Otherwise the owner reruns the failed job.
+- The job needs no permission beyond the `contents: read` and `pull-requests: read` the caller grants.
+
+This repository's `ci.yml` turns it on. A called workflow cannot be allowed to fail, so the job `tests-guard` of `ci.yml` runs `test/tests-guard/run.sh`. The script reads the step from `gates.yml` of the same commit. It runs the step on pull requests built in a scratch repository, with a stub for `gh`. It passes only when:
+
+- a clean change passes.
+- each deleted test file, `.only(` and `.skip(` fails with its file and line.
+- only an admin's label passes.
+
+`check` lists it in `needs`.
 
 ## Community templates
 

@@ -104,7 +104,7 @@ on:
         default: false
         description: >-
           Fail a pull request that deletes a JavaScript or TypeScript test file or adds .only( or .skip( to one, unless
-          an admin of the repository added the label tests-change-approved.
+          an admin of the repository added the label tests-change-approved. The label also approves later pushes.
 
 permissions: {}
 

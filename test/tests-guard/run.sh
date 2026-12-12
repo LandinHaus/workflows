@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Runs the step "Tests guard" of .github/workflows/gates.yml, read from this commit, on pull requests built as two commits
-# in a scratch repository: a clean change passes, each deleted test file and each added .only( or .skip( fails with its
-# file and line, and the label tests-change-approved passes only when an admin added it. A stub stands in for gh.
+# Runs the step "Tests guard" of .github/workflows/gates.yml of this commit on pull requests built in a scratch repository.
+# A clean change has to pass. Each deleted test file, .only( and .skip( has to fail with its file and line. The label
+# tests-change-approved has to pass only when an admin added it. A stub stands in for gh.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
