@@ -71,6 +71,7 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 | `perf-max-total-kib` | `1600` | most KiB each URL transfers in all |
 | `perf-max-script-kib` | `300` | most KiB of scripts each URL transfers |
 | `pr-body` | `false` | `true` checks the body of a pull request not opened by a bot against the community template (section Pull request body) |
+| `tests-guard` | `false` | `true` fails a pull request that deletes a JavaScript or TypeScript test file or adds `.only(` or `.skip(` to one, unless an admin added the label `tests-change-approved` (section Tests guard) |
 
 A gates call whose titles carry no em dash and no emoji (this repository's `ci.yml` passes the same pattern):
 
@@ -232,6 +233,29 @@ With `pr-body: true`, the job `pr-body` fails a pull request whose author is not
 - its branch matches `^[a-z]+/[0-9]+-` (for example `fix/42-login`) and GitHub's closing issue references of the pull request lack that issue of the same repository. A `Closes #42` line in the body adds it.
 
 The error names what to add. The job reads the body from the API and reruns on `edited`, so a fixed body turns it green without a push. A caller that requires `check` covers it through `gates`; without `check` the required check is `<caller job> / pr-body`, for example `gates / pr-body`.
+
+## Tests guard
+
+With `tests-guard: true`, the job `tests-guard` runs the check the CedarLoom watcher makes before its own merge, so it holds for every merge path. It diffs the merge commit of the pull request against the base branch. It fails, with an error on each file and line, when the change:
+
+- deletes a test file. Renames are not detected, so a moved test file counts as deleted.
+- adds a line with `.only(` or `.skip(` to a test file.
+
+A test file is a JavaScript or TypeScript file (`.js`, `.cjs`, `.mjs`, `.jsx`, `.ts`, `.cts`, `.mts`, `.tsx`) named `*.test.*` or `*.spec.*`, or under a `test`, `tests` or `__tests__` folder. Removed assertions and deleted single tests pass: refactors change them on purpose.
+
+An intended change passes when an admin of the repository (the owner) adds the label `tests-change-approved`. A label added by an account without the admin role does not count. The job reads the label's newest event and its author's role from the API, so a rerun of the job sees them.
+
+- The label approves the pull request, not a commit: later pushes pass too. The owner removes the label to withdraw it.
+- The label event starts no run unless the caller's `pull_request` types include `labeled` and `unlabeled`. Otherwise the owner reruns the failed job.
+- The job needs no permission beyond the `contents: read` and `pull-requests: read` the caller grants.
+
+This repository's `ci.yml` turns it on. A called workflow cannot be allowed to fail, so the job `tests-guard` of `ci.yml` runs `test/tests-guard/run.sh`. The script reads the step from `gates.yml` of the same commit. It runs the step on pull requests built in a scratch repository, with a stub for `gh`. It passes only when:
+
+- a clean change passes.
+- each deleted test file, `.only(` and `.skip(` fails with its file and line.
+- only an admin's label passes.
+
+`check` lists it in `needs`.
 
 ## Community templates
 

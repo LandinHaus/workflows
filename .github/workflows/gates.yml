@@ -99,6 +99,12 @@ on:
         description: >-
           Check that a pull request not opened by a bot has the template's required headings and, on a branch named
           <type>/<issue>-..., closes that issue.
+      tests-guard:
+        type: boolean
+        default: false
+        description: >-
+          Fail a pull request that deletes a JavaScript or TypeScript test file or adds .only( or .skip( to one. The
+          label tests-change-approved, added by an admin of the repository, passes it, and later pushes too.
 
 permissions: {}
 
@@ -338,3 +344,84 @@ jobs:
             fi
           fi
           exit "$failed"
+
+  # The tests guard of the CedarLoom watcher (plugins/cedarloom/watcher/watch.mts in CedarLoom/cedarloom) as a check, so
+  # it holds for every merge path. Test files are JavaScript or TypeScript files named *.test.* or *.spec.*, or under a
+  # test, tests or __tests__ folder. The label and the role of its author are read from the API, so a rerun sees the
+  # current ones.
+  tests-guard:
+    if: ${{ inputs.tests-guard && !inputs.pr-title-only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # The merge commit of the pull request with its parents: HEAD^1 is the base branch.
+      - if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - if: ${{ github.event_name == 'pull_request' }}
+        name: Tests guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          # File names come from the pull request: a workflow command escapes % and line breaks, a property also : and ,.
+          data() { local s=${1//%/%25}; s=${s//$'\r'/%0D}; printf '%s' "${s//$'\n'/%0A}"; }
+          prop() { local s; s=$(data "$1"); s=${s//:/%3A}; printf '%s' "${s//,/%2C}"; }
+          test_file='(\.(test|spec)\.([^/]*\.)?|/(tests?|__tests__)/.*\.)([cm]?[jt]s|[jt]sx)$'
+          files=$(mktemp)
+          hunks=$(mktemp)
+          found=0
+          # --no-renames counts a moved test file as deleted, as the watcher does.
+          git diff --no-renames --diff-filter=D --name-only -z HEAD^1 HEAD > "$files"
+          while IFS= read -r -d '' file; do
+            [[ "/$file" =~ $test_file ]] || continue
+            echo "::error file=$(prop "$file"),title=Tests guard::$(data "$file") is a deleted test file"
+            found=1
+          done < "$files"
+          git diff --no-renames --diff-filter=d --name-only -z HEAD^1 HEAD > "$files"
+          while IFS= read -r -d '' file; do
+            [[ "/$file" =~ $test_file ]] || continue
+            git --literal-pathspecs diff -U0 --text --no-renames --no-color --no-ext-diff HEAD^1 HEAD -- "$file" > "$hunks"
+            # Each added line of the hunks as "<line number><tab><only or skip>", once per .only( or .skip( on it.
+            while IFS=$'\t' read -r line how; do
+              echo "::error file=$(prop "$file"),line=$line,title=Tests guard::$(data "$file"):$line adds .$how("
+              found=1
+            done < <(awk '
+              /^@@ / { hunk = 1; split($3, to, ","); line = substr(to[1], 2) + 0; next }
+              !hunk { next }
+              /^\+/ {
+                rest = substr($0, 2)
+                while (match(rest, /\.(only|skip)\(/)) {
+                  print line "\t" substr(rest, RSTART + 1, RLENGTH - 2)
+                  rest = substr(rest, RSTART + RLENGTH)
+                }
+                line++
+              }' "$hunks")
+          done < "$files"
+          if [ "$found" -eq 0 ]; then
+            echo "No deleted test file and no added .only( or .skip(."
+            exit 0
+          fi
+          label=tests-change-approved
+          # The label's newest labeled or unlabeled event: labeled means it is on the pull request, added by its actor.
+          last=$(gh api --paginate "repos/$REPO/issues/$NUMBER/events" --jq '.[]
+            | select((.event == "labeled" or .event == "unlabeled") and .label.name == "tests-change-approved")
+            | "\(.id) \(.event) \(.actor.login // "")"' | sort -n | tail -n 1)
+          read -r _ event actor <<< "$last" || true
+          if [ "$event" = labeled ] && [ -n "$actor" ]; then
+            role=$(gh api "repos/$REPO/collaborators/$actor/permission" --jq .permission) || role=none
+            if [ "$role" = admin ]; then
+              echo "::notice title=Tests guard::$(data "$actor"), an admin of the repository, added the label $label: the change to the tests passes."
+              exit 0
+            fi
+            echo "::error title=Tests guard::$(data "$actor") added the label $label but is no admin of the repository."
+          fi
+          echo "::error title=Tests guard::The pull request deletes a test file or adds .only( or .skip(, listed above. Undo that, or an admin who approves it adds the label $label and reruns this job."
+          exit 1

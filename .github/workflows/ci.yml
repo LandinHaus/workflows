@@ -1,6 +1,6 @@
 name: CI
 
-# This repository runs the gates it publishes, from the same commit (`./` calls), plus the template and site-broken checks.
+# This repository runs the gates it publishes, from the same commit (`./` calls), plus the template, site-broken and tests-guard checks.
 # `edited` reruns the run when a pull request title changes, so a corrected title turns `check` green without a push.
 on:
   push:
@@ -37,6 +37,7 @@ jobs:
         /
         /about.html
       pr-body: true
+      tests-guard: true
 
   codeql:
     permissions:
@@ -134,9 +135,23 @@ jobs:
           expect links /missing.html
           exit "$failed"
 
+  # The tests-guard job of gates.yml passes on this repository's own changes. This job runs its step on a scratch
+  # repository. Each deleted test file, .only( and .skip( has to fail it, and only an admin's label may pass it.
+  tests-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tests guard fails each weakened test
+        run: bash test/tests-guard/run.sh
+
   check:
     if: always()
-    needs: [gates, templates, site-broken]
+    needs: [gates, templates, site-broken, tests-guard]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
