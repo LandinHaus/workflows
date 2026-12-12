@@ -22,6 +22,12 @@
 
 Closes #
 
+## Done when
+
+<!-- One row per Done when item of the linked issue, in its order: the item, met or not met, and the evidence. A row reads like:
+- Exports keep the column order: met, `npm test -- export` passes.
+Write None when the issue has no Done when items. -->
+
 ## Proof
 
 <!-- A screenshot or a preview link, or N/A with the evidence that it works. -->
