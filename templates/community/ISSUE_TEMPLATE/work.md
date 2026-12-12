@@ -9,13 +9,9 @@ labels: cl:triage
 **Why:** <!-- the problem or the reason now; delete this line when there is none -->
 
 **Done when:**
-- <!-- checks that show it is done, one per item -->
+- <!-- one result per item, then Check: and the command that checks it in backticks, as in: The export writes a CSV file. Check: `npm test -- export` -->
 
 **Size:** <!-- S, M or L (L splits into several cards) -->
-
-**Approach:**
-
-- <!-- the planned way, one step or decision per item; delete this block when there is none -->
 
 **Not in scope:**
 

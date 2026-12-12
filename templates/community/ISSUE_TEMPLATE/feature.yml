@@ -23,6 +23,15 @@ body:
     validations:
       required: true
   - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: 'What shows it is done, one result per line, each followed by Check: and the command that checks it, in backticks.'
+      placeholder: |
+        - The export writes a CSV file. Check: `npm test -- export`
+    validations:
+      required: true
+  - type: textarea
     id: alternatives
     attributes:
       label: Alternatives
