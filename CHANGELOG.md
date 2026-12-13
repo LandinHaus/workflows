@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.8.0](https://github.com/LandinHaus/workflows/compare/v0.7.1...v0.8.0) (2026-12-12)
+
+
+### Features
+
+* **gates:** an optional tests-guard job for deleted tests and added .only or .skip ([#51](https://github.com/LandinHaus/workflows/issues/51)) ([b44a52d](https://github.com/LandinHaus/workflows/commit/b44a52d714546c105cd29dbd5308df53107db298))
+* **templates:** the issue forms and work item ask for done items with a check ([#49](https://github.com/LandinHaus/workflows/issues/49)) ([a74dda4](https://github.com/LandinHaus/workflows/commit/a74dda4695d4a6a6be8ff1faae9fbc446f48ff33))
+* **templates:** the shared pull request template has a Done when section ([#52](https://github.com/LandinHaus/workflows/issues/52)) ([58b9f36](https://github.com/LandinHaus/workflows/commit/58b9f36fe4bce42afdf182eae1b66a4f9af91a83))
+
 ## [0.7.1](https://github.com/LandinHaus/workflows/compare/v0.7.0...v0.7.1) (2026-12-11)
 
 
