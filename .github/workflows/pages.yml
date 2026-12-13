@@ -7,6 +7,9 @@ name: Pages
 # workflow: a release created with GITHUB_TOKEN starts no `release` run, and the github-pages environment deploys only
 # from main. Every other event (a pull request, a merge group, a push) builds the checked-out ref as the root site and
 # deploys nothing.
+# The deploy job deploys only while its build is current: when main's head or the newest matching release changed
+# since the build, it skips the deploy with a notice, so an older build never replaces a newer site. The run after
+# the change deploys it.
 # /next/ carries a robots noindex tag on every page and no sitemap; the root sitemap comes from the release build.
 # On a deploy both builds get the release tag in SITE_RELEASE_TAG. No concurrency here: the caller owns it, and a group
 # keyed on github.workflow would be the caller's own.
@@ -46,8 +49,10 @@ jobs:
       contents: read
     outputs:
       tag: ${{ steps.release.outputs.tag }}
+      main: ${{ steps.release.outputs.main }}
     steps:
-      # The one place that decides a deploy: every later step and the deploy job test the tag it finds.
+      # The one place that decides a deploy: every later step and the deploy job test the tag it finds. It also names
+      # the commit of main this run builds under /next/; the deploy job compares both with their state at deploy time.
       - id: release
         if: (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         name: Newest release
@@ -56,6 +61,7 @@ jobs:
           REPO: ${{ github.repository }}
           TAG_PATTERN: ${{ inputs.tag-pattern }}
           INCLUDE_PRERELEASES: ${{ inputs.include-prereleases }}
+          MAIN: ${{ github.sha }}
         run: |
           set -euo pipefail
           tag=$(gh release list --repo "$REPO" --limit 1000 --json tagName,publishedAt,isDraft,isPrerelease \
@@ -66,6 +72,7 @@ jobs:
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "main=$MAIN" >> "$GITHUB_OUTPUT"
       # The root: the release tag on a deploy, else the ref of the event.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,6 +96,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ steps.release.outputs.main }}
           path: next
       - if: steps.release.outputs.tag != ''
         name: Build main for /next/
@@ -141,11 +149,35 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - id: deployment
+      # Deploys only while main's head and the newest release are what the build job built. The release query is
+      # the one of the build job's release step, with the same inputs.
+      - id: fresh
+        name: Build is current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG_PATTERN: ${{ inputs.tag-pattern }}
+          INCLUDE_PRERELEASES: ${{ inputs.include-prereleases }}
+          BUILT_TAG: ${{ needs.build.outputs.tag }}
+          BUILT_MAIN: ${{ needs.build.outputs.main }}
+        run: |
+          set -euo pipefail
+          main=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          tag=$(gh release list --repo "$REPO" --limit 1000 --json tagName,publishedAt,isDraft,isPrerelease \
+            | jq -r --arg pattern "$TAG_PATTERN" --argjson pre "$INCLUDE_PRERELEASES" \
+              '[.[] | select((.isDraft | not) and ($pre or (.isPrerelease | not)) and (.tagName | test($pattern)))] | sort_by(.publishedAt) | last | .tagName // empty')
+          if [ "$main" = "$BUILT_MAIN" ] && [ "$tag" = "$BUILT_TAG" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::not deployed: this run built main $BUILT_MAIN and release $BUILT_TAG, now main is $main and the newest release is ${tag:-none}; the run after the change deploys"
+          fi
+      - if: steps.fresh.outputs.current == 'true'
+        id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
