@@ -181,7 +181,7 @@ jobs:
           if [ "$main" = "$BUILT_MAIN" ] && [ "$tag" = "$BUILT_TAG" ]; then
             echo "current=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::not deployed: this run built main $BUILT_MAIN and release $BUILT_TAG, now main is $main and the newest release is ${tag:-none}; the next Pages run deploys, and a change that started no Release run needs a manual run"
+            echo "::notice::not deployed: this run built main $BUILT_MAIN and release $BUILT_TAG, now main is $main and the newest release is ${tag:-none}; the next Pages run deploys, and a change that started no Release run waits for it or for a manual run"
           fi
       - if: steps.fresh.outputs.current == 'true'
         id: deployment
