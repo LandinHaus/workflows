@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/LandinHaus/workflows/compare/v0.8.0...v0.8.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **pages:** the deploy job skips a build that main or a newer release has passed ([#54](https://github.com/LandinHaus/workflows/issues/54)) ([fc0b434](https://github.com/LandinHaus/workflows/commit/fc0b434fb7d20bfdb1996690412e1fd103781455))
+
 ## [0.8.0](https://github.com/LandinHaus/workflows/compare/v0.7.1...v0.8.0) (2026-12-12)
 
 
