@@ -45,6 +45,16 @@ on:
         type: string
         default: ''
         description: Path to a typos config file; empty uses the file typos finds itself (_typos.toml and others).
+      em-dash-emoji:
+        type: boolean
+        default: false
+        description: Fail when a tracked text file holds an em dash (U+2014) or an emoji.
+      em-dash-emoji-skip:
+        type: string
+        default: '**/CHANGELOG.md'
+        description: >-
+          Git glob pathspecs, one per line, of tracked files the em-dash-emoji check skips. The default skips the
+          changelogs release-please writes, whose breaking-change heading carries an emoji.
       dependency-review:
         type: boolean
         default: true
@@ -145,6 +155,43 @@ jobs:
       - uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
         with:
           config: ${{ inputs.typos-config }}
+      # The same code points the pull request title pattern of this repository's ci.yml rejects. Files with a NUL byte
+      # or invalid UTF-8 count as binary and are skipped, as are links and submodules.
+      - if: ${{ !cancelled() && inputs.em-dash-emoji }}
+        name: Em dash and emoji
+        env:
+          SKIP: ${{ inputs.em-dash-emoji-skip }}
+        run: |
+          python3 -c 'import os, re, subprocess, sys
+          bad = re.compile("[\u2014\u2300-\u23ff\u2600-\u27bf\u2b00-\u2bff\ufe0f\U0001f000-\U0001fbff]")
+          skip = [":(exclude,glob)" + p.strip() for p in os.environ["SKIP"].split("\n") if p.strip()]
+          listed = subprocess.run(["git", "ls-files", "-z", "--", "."] + skip, check=True, stdout=subprocess.PIPE).stdout
+          # File names come from the repository: a workflow command escapes % and line breaks, a property also : and ,.
+          def data(s): return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          def prop(s): return data(s).replace(":", "%3A").replace(",", "%2C")
+          sys.stdout.reconfigure(errors="replace")
+          found = 0
+          for path in listed.decode("utf-8", "surrogateescape").split("\0"):
+              if not path or os.path.islink(path) or not os.path.isfile(path):
+                  continue
+              with open(path, "rb") as f:
+                  raw = f.read()
+              if b"\0" in raw:
+                  continue
+              try:
+                  text = raw.decode("utf-8")
+              except UnicodeDecodeError:
+                  continue
+              for line, content in enumerate(text.split("\n"), 1):
+                  for match in bad.finditer(content):
+                      what = "em dash" if match.group() == "\u2014" else "emoji"
+                      print("::error file=%s,line=%d,col=%d,title=Em dash or emoji::%s:%d holds an %s (U+%04X)"
+                            % (prop(path), line, match.start() + 1, data(path), line, what, ord(match.group())))
+                      found += 1
+          if found:
+              print("::error title=Em dash or emoji::%d em dashes or emojis in tracked files, listed above. Use a colon, comma or parentheses for a dash, and words for an emoji." % found)
+              sys.exit(1)
+          print("No em dash and no emoji in tracked text files.")'
 
   dependency-review:
     if: ${{ inputs.dependency-review && !inputs.pr-title-only }}
@@ -346,9 +393,9 @@ jobs:
           exit "$failed"
 
   # The tests guard of the CedarLoom watcher (plugins/cedarloom/watcher/watch.mts in CedarLoom/cedarloom) as a check, so
-  # it holds for every merge path. Test files are JavaScript or TypeScript files named *.test.* or *.spec.*, or under a
-  # test, tests or __tests__ folder. The label and the role of its author are read from the API, so a rerun sees the
-  # current ones.
+  # it holds for every merge path, with renames detected. Test files are JavaScript or TypeScript files named *.test.*
+  # or *.spec.*, or under a test, tests or __tests__ folder. The label and the role of its author are read from the API,
+  # so a rerun sees the current ones.
   tests-guard:
     if: ${{ inputs.tests-guard && !inputs.pr-title-only }}
     runs-on: ubuntu-latest
@@ -374,21 +421,41 @@ jobs:
           # File names come from the pull request: a workflow command escapes % and line breaks, a property also : and ,.
           data() { local s=${1//%/%25}; s=${s//$'\r'/%0D}; printf '%s' "${s//$'\n'/%0A}"; }
           prop() { local s; s=$(data "$1"); s=${s//:/%3A}; printf '%s' "${s//,/%2C}"; }
-          test_file='(\.(test|spec)\.([^/]*\.)?|/(tests?|__tests__)/.*\.)([cm]?[jt]s|[jt]sx)$'
+          test_name='\.(test|spec)\.([^/]*\.)?([cm]?[jt]s|[jt]sx)$'
+          test_dir='/(tests?|__tests__)/.*\.([cm]?[jt]s|[jt]sx)$'
+          # How a path is a test file: n by its name, d by its folder, empty when it is none.
+          kinds() { local k=''; [[ "/$1" =~ $test_name ]] && k=n; [[ "/$1" =~ $test_dir ]] && k=${k}d; printf '%s' "$k"; }
           files=$(mktemp)
           hunks=$(mktemp)
           found=0
-          # --no-renames counts a moved test file as deleted, as the watcher does.
-          git diff --no-renames --diff-filter=D --name-only -z HEAD^1 HEAD > "$files"
-          while IFS= read -r -d '' file; do
-            [[ "/$file" =~ $test_file ]] || continue
-            echo "::error file=$(prop "$file"),title=Tests guard::$(data "$file") is a deleted test file"
-            found=1
-          done < "$files"
-          git diff --no-renames --diff-filter=d --name-only -z HEAD^1 HEAD > "$files"
-          while IFS= read -r -d '' file; do
-            [[ "/$file" =~ $test_file ]] || continue
-            git --literal-pathspecs diff -U0 --text --no-renames --no-color --no-ext-diff HEAD^1 HEAD -- "$file" > "$hunks"
+          # --find-renames pairs a moved test file with its new path. The move passes when the new path keeps the test
+          # name of the old one, or, for an old path without one, its test folder, so test runners still collect it.
+          # Each change is "<status>\0<path>\0", a rename "R<score>\0<old path>\0<new path>\0".
+          git diff --find-renames --name-status -z HEAD^1 HEAD > "$files"
+          while IFS= read -r -d '' status && IFS= read -r -d '' from; do
+            file=$from
+            if [[ $status == R* ]]; then IFS= read -r -d '' file; fi
+            was=$(kinds "$from")
+            if [[ $status == D ]]; then
+              [ -n "$was" ] || continue
+              echo "::error file=$(prop "$from"),title=Tests guard::$(data "$from") is a deleted test file"
+              found=1
+              continue
+            fi
+            is=$(kinds "$file")
+            if [ -n "$was" ] && [[ $is != *${was:0:1}* ]]; then
+              echo "::error file=$(prop "$file"),title=Tests guard::$(data "$from") is a test file renamed to $(data "$file"), which lost the name or folder that made it one"
+              found=1
+              continue
+            fi
+            [ -n "$is" ] || continue
+            if [ -n "$was" ]; then
+              # Both paths, so a moved test file shows only its changed lines.
+              git --literal-pathspecs diff -U0 --text --find-renames --no-color --no-ext-diff HEAD^1 HEAD -- "$from" "$file" > "$hunks"
+            else
+              # A file that was no test file: every line counts as added, so a rename cannot bring in .only( or .skip(.
+              git --literal-pathspecs diff -U0 --text --no-renames --no-color --no-ext-diff HEAD^1 HEAD -- "$file" > "$hunks"
+            fi
             # Each added line of the hunks as "<line number><tab><only or skip>", once per .only( or .skip( on it.
             while IFS=$'\t' read -r line how; do
               echo "::error file=$(prop "$file"),line=$line,title=Tests guard::$(data "$file"):$line adds .$how("

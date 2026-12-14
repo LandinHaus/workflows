@@ -59,6 +59,8 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 | `pr-title-types` | `feat fix perf refactor docs test build ci chore revert style`, one per line | Conventional Commits types a title may use |
 | `pr-title-subject-pattern` | empty | JavaScript regular expression the whole subject of a title (after the type and scope) matches, passed to `subjectPattern` of [action-semantic-pull-request](https://github.com/amannn/action-semantic-pull-request#configuration); empty checks no subject. The failure message names the pattern |
 | `typos-config` | empty | path to a typos config; empty lets typos find `_typos.toml` |
+| `em-dash-emoji` | `false` | `true` fails when a tracked text file holds an em dash or an emoji (section Em dash and emoji) |
+| `em-dash-emoji-skip` | `**/CHANGELOG.md` | [git glob pathspecs](https://git-scm.com/docs/gitglossary#Documentation/gitglossary.txt-glob), one per line, of tracked files `em-dash-emoji` skips; the default skips the changelogs release-please writes |
 | `dependency-review` | `true` | dependency review on pull requests; `false` only in a private repository without GitHub Code Security (section Private repositories) |
 | `pr-title-only` | `false` | `true` runs only the pull request title check, for a repository that runs no other gate yet (section Title check alone); the body check still runs when `pr-body` is `true` |
 | `a11y` | `false` | `true` runs axe on `site-urls` of the built site and fails on a serious or critical violation (section Site gates) |
@@ -236,9 +238,10 @@ The error names what to add. The job reads the body from the API and reruns on `
 
 ## Tests guard
 
-With `tests-guard: true`, the job `tests-guard` runs the check the CedarLoom watcher makes before its own merge, so it holds for every merge path. It diffs the merge commit of the pull request against the base branch. It fails, with an error on each file and line, when the change:
+With `tests-guard: true`, the job `tests-guard` runs the check the CedarLoom watcher makes before its own merge, so it holds for every merge path. It diffs the merge commit of the pull request against the base branch, with rename detection (`git diff --find-renames`). It fails, with an error on each file and line, when the change:
 
-- deletes a test file. Renames are not detected, so a moved test file counts as deleted.
+- deletes a test file, or renames one to a path that loses its `*.test.*` or `*.spec.*` name, or, for a test file without such a name, its test folder. A test file moved to a path that keeps it passes, so a refactor can move test files. The CedarLoom watcher (0.37.0) counts every renamed test file as deleted, so its own merge still refuses such a move.
+- renames a file that was no test file into a test file holding `.only(` or `.skip(`: each of its lines counts as added.
 - adds a line with `.only(` or `.skip(` to a test file.
 
 A test file is a JavaScript or TypeScript file (`.js`, `.cjs`, `.mjs`, `.jsx`, `.ts`, `.cts`, `.mts`, `.tsx`) named `*.test.*` or `*.spec.*`, or under a `test`, `tests` or `__tests__` folder. Removed assertions and deleted single tests pass: refactors change them on purpose.
@@ -251,11 +254,17 @@ An intended change passes when an admin of the repository (the owner) adds the l
 
 This repository's `ci.yml` turns it on. A called workflow cannot be allowed to fail, so the job `tests-guard` of `ci.yml` runs `test/tests-guard/run.sh`. The script reads the step from `gates.yml` of the same commit. It runs the step on pull requests built in a scratch repository, with a stub for `gh`. It passes only when:
 
-- a clean change passes.
-- each deleted test file, `.only(` and `.skip(` fails with its file and line.
+- a clean change and a moved test file pass.
+- each deleted test file, test file renamed away from its test name or folder, file renamed into a test file with `.only(`, and added `.only(` and `.skip(` fails with its file and line.
 - only an admin's label passes.
 
 `check` lists it in `needs`.
+
+## Em dash and emoji
+
+With `em-dash-emoji: true`, the job `text` fails when a tracked text file holds an em dash (U+2014) or an emoji, with an error on each file, line and column. The emoji ranges are the ones the title pattern above rejects: U+2300 to U+23FF, U+2600 to U+27BF, U+2B00 to U+2BFF, the variation selector U+FE0F and U+1F000 to U+1FBFF. Files with a NUL byte or invalid UTF-8 count as binary and are skipped, as are symbolic links, submodules and the files `em-dash-emoji-skip` names. The default skips every `CHANGELOG.md`: release-please writes its breaking-change heading with an emoji.
+
+This repository's `ci.yml` turns it on. The job `em-dash-emoji` of `ci.yml` runs `test/em-dash-emoji/run.sh`, which reads the step from `gates.yml` of the same commit and runs it on scratch repositories. It passes only when clean, untracked, binary and skipped files pass and each em dash and emoji fails with its file, line and column. `check` lists it in `needs`.
 
 ## Community templates
 
