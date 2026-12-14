@@ -393,9 +393,9 @@ jobs:
           exit "$failed"
 
   # The tests guard of the CedarLoom watcher (plugins/cedarloom/watcher/watch.mts in CedarLoom/cedarloom) as a check, so
-  # it holds for every merge path, with renames detected. Test files are JavaScript or TypeScript files named *.test.* or *.spec.*, or under a
-  # test, tests or __tests__ folder. The label and the role of its author are read from the API, so a rerun sees the
-  # current ones.
+  # it holds for every merge path, with renames detected. Test files are JavaScript or TypeScript files named *.test.*
+  # or *.spec.*, or under a test, tests or __tests__ folder. The label and the role of its author are read from the API,
+  # so a rerun sees the current ones.
   tests-guard:
     if: ${{ inputs.tests-guard && !inputs.pr-title-only }}
     runs-on: ubuntu-latest
