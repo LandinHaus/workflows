@@ -240,7 +240,7 @@ The error names what to add. The job reads the body from the API and reruns on `
 
 With `tests-guard: true`, the job `tests-guard` runs the check the CedarLoom watcher makes before its own merge, so it holds for every merge path. It diffs the merge commit of the pull request against the base branch, with rename detection (`git diff --find-renames`). It fails, with an error on each file and line, when the change:
 
-- deletes a test file, or renames one to a path that loses what made it a test file: its `*.test.*` or `*.spec.*` name, or its test folder. A test file moved to a path that keeps one of them passes, so a refactor can move test files. The CedarLoom watcher (0.37.0) counts every renamed test file as deleted, so its own merge still refuses such a move.
+- deletes a test file, or renames one to a path that loses its `*.test.*` or `*.spec.*` name, or, for a test file without such a name, its test folder. A test file moved to a path that keeps it passes, so a refactor can move test files. The CedarLoom watcher (0.37.0) counts every renamed test file as deleted, so its own merge still refuses such a move.
 - renames a file that was no test file into a test file holding `.only(` or `.skip(`: each of its lines counts as added.
 - adds a line with `.only(` or `.skip(` to a test file.
 

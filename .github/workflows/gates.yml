@@ -428,8 +428,8 @@ jobs:
           files=$(mktemp)
           hunks=$(mktemp)
           found=0
-          # --find-renames pairs a moved test file with its new path. The move passes when the new path is a test file
-          # in one of the ways the old one was (by name or by folder), so test runners still collect it.
+          # --find-renames pairs a moved test file with its new path. The move passes when the new path keeps the test
+          # name of the old one, or, for an old path without one, its test folder, so test runners still collect it.
           # Each change is "<status>\0<path>\0", a rename "R<score>\0<old path>\0<new path>\0".
           git diff --find-renames --name-status -z HEAD^1 HEAD > "$files"
           while IFS= read -r -d '' status && IFS= read -r -d '' from; do
@@ -443,7 +443,7 @@ jobs:
               continue
             fi
             is=$(kinds "$file")
-            if [ -n "$was" ] && [[ $is != *[$was]* ]]; then
+            if [ -n "$was" ] && [[ $is != *${was:0:1}* ]]; then
               echo "::error file=$(prop "$file"),title=Tests guard::$(data "$from") is a test file renamed to $(data "$file"), which lost the name or folder that made it one"
               found=1
               continue

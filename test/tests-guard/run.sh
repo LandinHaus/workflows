@@ -134,6 +134,11 @@ expect 'test file renamed from a test name to only a test folder fails' 1 \
   'src/app.test.ts is a test file renamed to test/app.ts, which lost the name or folder that made it one'
 
 base
+git_ mv 'test/a,b:c.test.ts' test/abc.ts
+expect 'test file renamed from a test name and folder to only the folder fails' 1 \
+  'test/a,b:c.test.ts is a test file renamed to test/abc.ts, which lost the name or folder that made it one'
+
+base
 git_ mv src/draft.ts src/draft.test.ts
 expect 'file renamed into a test file with its .only( fails' 1 \
   '::error file=src/draft.test.ts,line=1,title=Tests guard::src/draft.test.ts:1 adds .only('
