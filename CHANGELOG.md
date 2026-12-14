@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/LandinHaus/workflows/compare/v0.8.1...v0.9.0) (2026-12-14)
+
+
+### Features
+
+* **gates:** reject tracked em dashes and emojis and detect test file renames in tests-guard ([#59](https://github.com/LandinHaus/workflows/issues/59)) ([4b3d464](https://github.com/LandinHaus/workflows/commit/4b3d46460b94a0e16447e719a5d80255c4a8eda3))
+
 ## [0.8.1](https://github.com/LandinHaus/workflows/compare/v0.8.0...v0.8.1) (2026-12-14)
 
 
