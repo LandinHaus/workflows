@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the step "Tests guard" of .github/workflows/gates.yml of this commit on pull requests built in a scratch repository.
-# A clean change and a moved test file have to pass. Each deleted test file, test file renamed to no test file, .only( and
-# .skip( has to fail with its file and line. The label tests-change-approved has to pass only when an admin added it. A
+# A clean change and a moved test file have to pass. Each deleted test file, test file renamed away from its test name
+# or folder, file renamed into a test file with .only(, and added .only( and .skip( has to fail with its file and line. The label tests-change-approved has to pass only when an admin added it. A
 # stub stands in for gh.
 set -euo pipefail
 
@@ -50,7 +50,7 @@ chmod +x "$work/bin/gh"
 
 git_() { git -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
 
-# A base commit with a source file and four test files, one with a skipped test, the shape every case starts from.
+# A base commit with two source files, one with .only(, and four test files, one with a skipped test, the shape every case starts from.
 base() {
   rm -rf "$work/repo" "$work/stub"
   mkdir -p "$work/repo/src" "$work/repo/test" "$work/repo/__tests__" "$work/stub"
@@ -63,6 +63,7 @@ base() {
   echo 'export const helper = () => 1;' > test/helpers.js
   printf '%s\n' 'test("view", () => {' '});' > __tests__/view.tsx
   printf '%s\n' 'export {};' > 'test/a,b:c.test.ts'
+  printf '%s\n' "it.only('draft', () => {});" > src/draft.ts
   git_ add -A
   git_ commit -q -m base
 }
@@ -125,7 +126,17 @@ expect 'moved test file with an added .only( fails on its new path' 1 \
 base
 git_ mv src/app.test.ts src/app.fixture.ts
 expect 'test file renamed to no test file fails' 1 \
-  '::error file=src/app.fixture.ts,title=Tests guard::src/app.test.ts is a test file renamed to src/app.fixture.ts, which is no test file'
+  '::error file=src/app.fixture.ts,title=Tests guard::src/app.test.ts is a test file renamed to src/app.fixture.ts, which lost'
+
+base
+git_ mv src/app.test.ts test/app.ts
+expect 'test file renamed from a test name to only a test folder fails' 1 \
+  'src/app.test.ts is a test file renamed to test/app.ts, which lost the name or folder that made it one'
+
+base
+git_ mv src/draft.ts src/draft.test.ts
+expect 'file renamed into a test file with its .only( fails' 1 \
+  '::error file=src/draft.test.ts,line=1,title=Tests guard::src/draft.test.ts:1 adds .only('
 
 base
 sed -i.bak 's/  it(/  it.only(/' src/app.test.ts && rm src/app.test.ts.bak

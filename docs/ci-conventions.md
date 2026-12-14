@@ -240,7 +240,8 @@ The error names what to add. The job reads the body from the API and reruns on `
 
 With `tests-guard: true`, the job `tests-guard` runs the check the CedarLoom watcher makes before its own merge, so it holds for every merge path. It diffs the merge commit of the pull request against the base branch, with rename detection (`git diff --find-renames`). It fails, with an error on each file and line, when the change:
 
-- deletes a test file, or renames one to a path that is no test file. A test file moved to another test file path passes, so a refactor can move test files.
+- deletes a test file, or renames one to a path that loses what made it a test file: its `*.test.*` or `*.spec.*` name, or its test folder. A test file moved to a path that keeps one of them passes, so a refactor can move test files. The CedarLoom watcher (0.37.0) counts every renamed test file as deleted, so its own merge still refuses such a move.
+- renames a file that was no test file into a test file holding `.only(` or `.skip(`: each of its lines counts as added.
 - adds a line with `.only(` or `.skip(` to a test file.
 
 A test file is a JavaScript or TypeScript file (`.js`, `.cjs`, `.mjs`, `.jsx`, `.ts`, `.cts`, `.mts`, `.tsx`) named `*.test.*` or `*.spec.*`, or under a `test`, `tests` or `__tests__` folder. Removed assertions and deleted single tests pass: refactors change them on purpose.
@@ -254,7 +255,7 @@ An intended change passes when an admin of the repository (the owner) adds the l
 This repository's `ci.yml` turns it on. A called workflow cannot be allowed to fail, so the job `tests-guard` of `ci.yml` runs `test/tests-guard/run.sh`. The script reads the step from `gates.yml` of the same commit. It runs the step on pull requests built in a scratch repository, with a stub for `gh`. It passes only when:
 
 - a clean change and a moved test file pass.
-- each deleted test file, test file renamed to no test file, `.only(` and `.skip(` fails with its file and line.
+- each deleted test file, test file renamed away from its test name or folder, file renamed into a test file with `.only(`, and added `.only(` and `.skip(` fails with its file and line.
 - only an admin's label passes.
 
 `check` lists it in `needs`.
