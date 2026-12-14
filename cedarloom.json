@@ -1,4 +1,3 @@
 {
-  "$schema": "https://cedarloom.github.io/cedarloom/schema/cedarloom.json",
-  "merge": true
+  "$schema": "https://cedarloom.github.io/cedarloom/schema/cedarloom.json"
 }
