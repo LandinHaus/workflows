@@ -1,6 +1,7 @@
 name: CI
 
-# This repository runs the gates it publishes, from the same commit (`./` calls), plus the template, site-broken and tests-guard checks.
+# This repository runs the gates it publishes, from the same commit (`./` calls), plus the template, site-broken,
+# tests-guard and em-dash-emoji checks.
 # `edited` reruns the run when a pull request title changes, so a corrected title turns `check` green without a push.
 on:
   push:
@@ -38,6 +39,7 @@ jobs:
         /about.html
       pr-body: true
       tests-guard: true
+      em-dash-emoji: true
 
   codeql:
     permissions:
@@ -149,9 +151,23 @@ jobs:
       - name: The tests guard fails each weakened test
         run: bash test/tests-guard/run.sh
 
+  # The em-dash-emoji step of gates.yml passes on this repository's files. This job runs it on scratch repositories:
+  # each em dash and emoji in a tracked text file has to fail it.
+  em-dash-emoji:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The em-dash-emoji step fails each em dash and emoji
+        run: bash test/em-dash-emoji/run.sh
+
   check:
     if: always()
-    needs: [gates, templates, site-broken, tests-guard]
+    needs: [gates, templates, site-broken, tests-guard, em-dash-emoji]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

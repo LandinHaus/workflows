@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the step "Tests guard" of .github/workflows/gates.yml of this commit on pull requests built in a scratch repository.
-# A clean change has to pass. Each deleted test file, .only( and .skip( has to fail with its file and line. The label
-# tests-change-approved has to pass only when an admin added it. A stub stands in for gh.
+# A clean change and a moved test file have to pass. Each deleted test file, test file renamed to no test file, .only( and
+# .skip( has to fail with its file and line. The label tests-change-approved has to pass only when an admin added it. A
+# stub stands in for gh.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -49,7 +50,7 @@ chmod +x "$work/bin/gh"
 
 git_() { git -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
 
-# A base commit with a source file and three test files, the shape every case starts from.
+# A base commit with a source file and four test files, one with a skipped test, the shape every case starts from.
 base() {
   rm -rf "$work/repo" "$work/stub"
   mkdir -p "$work/repo/src" "$work/repo/test" "$work/repo/__tests__" "$work/stub"
@@ -57,7 +58,8 @@ base() {
   cd "$work/repo"
   git_ init -q
   echo 'export const a = 1;' > src/app.ts
-  printf '%s\n' "import { a } from './app';" "describe('a', () => {" "  it('is 1', () => expect(a).toBe(1));" '});' > src/app.test.ts
+  printf '%s\n' "import { a } from './app';" "describe('a', () => {" "  it('is 1', () => expect(a).toBe(1));" \
+  "  it.skip('is 2 later', () => expect(a).toBe(2));" '});' > src/app.test.ts
   echo 'export const helper = () => 1;' > test/helpers.js
   printf '%s\n' 'test("view", () => {' '});' > __tests__/view.tsx
   printf '%s\n' 'export {};' > 'test/a,b:c.test.ts'
@@ -111,7 +113,19 @@ expect 'deleted test file with , and : in its name fails' 1 '::error file=test/a
 
 base
 git_ mv src/app.test.ts src/moved.test.ts
-expect 'moved test file fails as deleted' 1 'src/app.test.ts is a deleted test file'
+mkdir test/unit && git_ mv test/helpers.js test/unit/helpers.js
+expect 'moved test files pass, with their .skip( kept' 0 'No deleted test file and no added .only( or .skip(.'
+
+base
+git_ mv src/app.test.ts src/moved.test.ts
+sed -i.bak 's/  it(/  it.only(/' src/moved.test.ts && rm src/moved.test.ts.bak
+expect 'moved test file with an added .only( fails on its new path' 1 \
+  '::error file=src/moved.test.ts,line=3,title=Tests guard::src/moved.test.ts:3 adds .only('
+
+base
+git_ mv src/app.test.ts src/app.fixture.ts
+expect 'test file renamed to no test file fails' 1 \
+  '::error file=src/app.fixture.ts,title=Tests guard::src/app.test.ts is a test file renamed to src/app.fixture.ts, which is no test file'
 
 base
 sed -i.bak 's/  it(/  it.only(/' src/app.test.ts && rm src/app.test.ts.bak
