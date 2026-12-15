@@ -18,12 +18,16 @@ for (const line of readFileSync(0, 'utf8').split('\n')) {
   }
 }
 
+// The squash title's suffix, "(#<n>)", is the last link of an entry once the commit link is gone.
+const SUFFIX = /\(\[#(\d+)\]\((\S+?)\/(?:issues|pull)\/\1\)\)$/;
 const clean = (text) =>
   text
     .replace(/ \(\[[0-9a-f]{7,40}\]\([^)\s]*\/commit\/[0-9a-f]{7,40}\)\)/g, '')
-    .replace(/\]\((https:\/\/[^)\s]+)\/issues\/(\d+)\)/g, ']($1/pull/$2)');
-const key = (text) => /\[#(\d+)\]/.exec(text)?.[1] ?? text;
-const marked = breaking.map((e) => clean(e.text)).map((t) => (t.startsWith('**Breaking:** ') ? t : `**Breaking:** ${t}`));
-const seen = new Set(marked.map(key));
-const rest = other.map((e) => clean(e.text)).filter((t) => !seen.has(key(t)) && seen.add(key(t)));
-process.stdout.write([...marked, ...rest].map((t) => `* ${t}\n`).join(''));
+    .replace(SUFFIX, '([#$1]($2/pull/$1))');
+const mark = (text) => (text.startsWith('**Breaking:** ') ? text : `**Breaking:** ${text}`);
+const seen = new Set();
+const entries = [...breaking.map((e) => mark(clean(e.text))), ...other.map((e) => clean(e.text))].filter((text) => {
+  const key = SUFFIX.exec(text)?.[1] ?? text;
+  return !seen.has(key) && seen.add(key);
+});
+process.stdout.write(entries.map((text) => `* ${text}\n`).join(''));

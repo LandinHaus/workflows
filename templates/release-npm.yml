@@ -40,10 +40,17 @@ jobs:
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
           token: ${{ steps.app-token.outputs.token || github.token }}
-      - if: ${{ steps.release.outputs.release_created == 'true' }}
-        uses: LandinHaus/workflows/actions/finish-release@<release-sha> # <version>
+  # A job of its own, so a failed rename reruns alone and never holds back what follows the release.
+  finish:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.released == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: write }
+    steps:
+      - uses: LandinHaus/workflows/actions/finish-release@<release-sha> # <version>
         with:
-          tag: ${{ steps.release.outputs.tag_name }}
+          tag: ${{ needs.release-please.outputs.tag }}
   publish:
     needs: release-please
     if: ${{ needs.release-please.outputs.released == 'true' }}
