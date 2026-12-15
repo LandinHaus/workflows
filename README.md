@@ -12,11 +12,12 @@ Shared GitHub Actions workflows that give a repository its pull-request gates, C
 | `release-please.yml` | release-please with the release GitHub App token: one release pull request, then the tag and the GitHub Release | `contents: write`, `pull-requests: write`, `issues: write` |
 | `pin-auto-merge.yml` | turns on auto-merge for Dependabot pull requests that change only the pins of this repository | `contents: write`, `pull-requests: write` |
 | `publish-npm.yml` | publishes the npm packages of a release tag with provenance through npm trusted publishing, with no npm token | `contents: read`, `id-token: write` |
+| `actions/finish-release` | composite action after release-please: names the GitHub Release `<repository> v<version>` and rewrites its notes as one flat list | `contents: write` |
 | `pages.yml` | builds the site on pull requests; after each Release run and on a manual run, deploys the newest release at the root and `main` under `/next/` to GitHub Pages | `contents: read`, `pages: write`, `id-token: write` |
 
 ## Use
 
-1. Copy the files you need from [`templates/`](templates/) into the repository (`CODEOWNERS` and `dependabot.yml` into `.github/`, the rest into `.github/workflows/`). In `CODEOWNERS`, name the repository's owner.
+1. Copy the files you need from [`templates/`](templates/) into the repository (`CODEOWNERS` and `dependabot.yml` into `.github/`, `release-please-config.json` into the repository root beside a `.release-please-manifest.json`, the rest into `.github/workflows/`). In `CODEOWNERS`, name the repository's owner.
 2. Replace `<release-sha> # <version>` with the commit of the latest release: `gh api repos/LandinHaus/workflows/commits/vX.Y.Z --jq .sha`.
 3. Follow the checklist in [docs/ci-conventions.md](docs/ci-conventions.md): required check `check`, Actions allowlist, the three settings the API tooling cannot set, the release App, the Pages settings.
 

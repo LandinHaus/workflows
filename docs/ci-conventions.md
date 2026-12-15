@@ -161,6 +161,23 @@ jobs:
 
 `templates/release.yml` and `templates/release-npm.yml` still run release-please in their own job.
 
+`actions/finish-release`, a composite action, gives a release created by release-please the name and notes of the release standard (https://github.com/LandinHaus/handbook/blob/main/docs/decisions/0020-release-process.md): it names the GitHub Release `<repository> v<version>` and rewrites its notes as one flat list, breaking changes first and marked `**Breaking:**`, each entry with the link to its pull request and without headings or commit links. `CHANGELOG.md` and the release pull request keep release-please's format. It runs in a job of its own after the job that created the release, so a failed rename reruns alone and holds back no publish job; a rerun leaves flat notes as they are. Immutable releases still accept a new title and notes (https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases). The templates run it; a caller of `release-please.yml` adds the same job:
+
+```yaml
+  finish:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.released == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: write }
+    steps:
+      - uses: LandinHaus/workflows/actions/finish-release@<release-sha> # <version>
+        with:
+          tag: ${{ needs.release-please.outputs.tag }}
+```
+
+`templates/release-please-config.json` holds the configuration every repository shares. Copy it to the repository root as `release-please-config.json`, replace `<repository>` with the repository name, set `release-type` (`node` for an npm package, `python` for a Python project) and list every other versioned file of the repository in the root package's `extra-files`, so all packages carry the one version.
+
 `publish-npm.yml`:
 
 | Input | Default | Use |
@@ -338,6 +355,7 @@ The script replaces `.github/pull_request_template.md` and `.github/ISSUE_TEMPLA
 An owner or repository with the Actions policy `selected` and SHA pinning required allows GitHub-owned actions and names:
 
 - `LandinHaus/workflows/.github/workflows/*@*` (one entry for every shared workflow; whether the wildcard matches a workflow path is not yet tested). Needed only by owners other than LandinHaus: a repository of the LandinHaus organization with the `selected` policy already allows workflows of its own owner (run 41813931310).
+- `LandinHaus/workflows/actions/*@*` for `actions/finish-release`, which every release template runs. Like the entry above, needed by owners other than LandinHaus.
 - the third-party actions used inside the shared workflows: `zizmorcore/zizmor-action@*`, `crate-ci/typos@*`, `amannn/action-semantic-pull-request@*`, `dependabot/fetch-metadata@*`, `pnpm/action-setup@*`
 - the third-party actions of the templates the repository uses: `re-actors/alls-green@*`, `googleapis/release-please-action@*`, `ossf/scorecard-action@*`, and `dorny/paths-filter@*` where an area filter runs
 

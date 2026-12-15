@@ -66,7 +66,8 @@ jobs:
           for f in templates/*.yml; do
             name=$(basename "$f")
             [ "$name" = dependabot.yml ] && continue
-            sed -E 's#LandinHaus/workflows/(\.github/workflows/[a-z0-9-]+\.yml)@[^ ]+#./\1#' "$f" > ".github/workflows/template-$name"
+            sed -E -e 's#LandinHaus/workflows/(\.github/workflows/[a-z0-9-]+\.yml)@[^ ]+#./\1#' \
+              -e 's#LandinHaus/workflows/(actions/[a-z0-9-]+)@[^ ]+#./\1#' "$f" > ".github/workflows/template-$name"
           done
           docker run --rm -v "$PWD:/repo" -w /repo docker.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color .github/workflows/template-*.yml
 
@@ -165,9 +166,22 @@ jobs:
       - name: The em-dash-emoji step fails each em dash and emoji
         run: bash test/em-dash-emoji/run.sh
 
+  # The flat release notes of actions/finish-release, from release-please's notes and from notes already flat.
+  finish-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: flatten.mjs writes one flat list
+        run: bash test/finish-release/run.sh
+
   check:
     if: always()
-    needs: [gates, templates, site-broken, tests-guard, em-dash-emoji]
+    needs: [gates, templates, site-broken, tests-guard, em-dash-emoji, finish-release]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

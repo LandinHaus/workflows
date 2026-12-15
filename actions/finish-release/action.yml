@@ -1,0 +1,22 @@
+name: Finish release
+description: Names the GitHub Release of a tag "<repository> <tag>" and rewrites its release-please notes as one flat list.
+inputs:
+  tag:
+    description: Tag of the release, v<version>.
+    required: true
+  token:
+    description: Token that may edit the repository's releases (contents write).
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    # A rerun finds the notes flat already and leaves them as they are.
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        TAG: ${{ inputs.tag }}
+      run: |
+        set -euo pipefail
+        notes=$(gh release view "$TAG" --json body --jq .body | node "$GITHUB_ACTION_PATH/flatten.mjs")
+        gh release edit "$TAG" --title "${GH_REPO#*/} $TAG" --notes "$notes"
