@@ -18,5 +18,10 @@ runs:
         TAG: ${{ inputs.tag }}
       run: |
         set -euo pipefail
-        notes=$(gh release view "$TAG" --json body --jq .body | node "$GITHUB_ACTION_PATH/flatten.mjs")
+        # shortcut: the 100 newest commits of the tag, enough unless one release holds more; a footer note of an older
+        # commit then stays unlinked.
+        commits="$RUNNER_TEMP/finish-release-commits.json"
+        gh api "repos/$GH_REPO/commits?sha=$TAG&per_page=100" --jq '[.[].commit.message]' > "$commits"
+        notes=$(gh release view "$TAG" --json body --jq .body |
+          node "$GITHUB_ACTION_PATH/flatten.mjs" "$commits" "$GITHUB_SERVER_URL/$GH_REPO")
         gh release edit "$TAG" --title "${GH_REPO#*/} $TAG" --notes "$notes"
