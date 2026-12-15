@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.10.0](https://github.com/LandinHaus/workflows/compare/v0.9.0...v0.10.0) (2026-12-15)
+
+
+### Features
+
+* **release:** finish-release names a release &lt;repository&gt; v&lt;version&gt; with one flat list of notes ([#61](https://github.com/LandinHaus/workflows/issues/61)) ([7e6ef98](https://github.com/LandinHaus/workflows/commit/7e6ef982e98b602fea68b932cca4e679f25d85b4))
+* **release:** the release templates call release-please.yml, which reads the App client ID in its environment ([#64](https://github.com/LandinHaus/workflows/issues/64)) ([7ba1513](https://github.com/LandinHaus/workflows/commit/7ba151364e281de4ff90b283cf13fc69d0f24570))
+
+
+### Bug fixes
+
+* apply the small fixes of the maintain audit: npm build pipefail, pins, tests-guard cases, docs ([#63](https://github.com/LandinHaus/workflows/issues/63)) ([359fcd8](https://github.com/LandinHaus/workflows/commit/359fcd8020e3515b8847ce53030bcda82a8f5238))
+
 ## [0.9.0](https://github.com/LandinHaus/workflows/compare/v0.8.1...v0.9.0) (2026-12-14)
 
 
