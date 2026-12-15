@@ -18,8 +18,9 @@ for (const line of readFileSync(0, 'utf8').split('\n')) {
   }
 }
 
-// The squash title's suffix, "(#<n>)", is the last link of an entry once the commit link is gone.
-const SUFFIX = /\(\[#(\d+)\]\((\S+?)\/(?:issues|pull)\/\1\)\)$/;
+// The squash title's suffix, "(#<n>)", ends a line once the commit link is gone, before the ", refs" links of a
+// "Fixes #<n>" footer.
+const SUFFIX = /\(\[#(\d+)\]\((\S+?)\/(?:issues|pull)\/\1\)\)(?=(?:, refs .*)?$)/m;
 const clean = (text) =>
   text
     .replace(/ \(\[[0-9a-f]{7,40}\]\([^)\s]*\/commit\/[0-9a-f]{7,40}\)\)/g, '')
