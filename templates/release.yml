@@ -1,7 +1,8 @@
 name: Release
 
-# Copy to .github/workflows/release.yml with release-please-config.json and .release-please-manifest.json.
-# release-please keeps one release pull request open; merging it tags the version and creates the GitHub Release.
+# Copy to .github/workflows/release.yml with release-please-config.json (templates/release-please-config.json) and
+# .release-please-manifest.json. release-please keeps one release pull request open; merging it tags the version and
+# creates the GitHub Release, which finish-release names "<repository> v<version>" with one flat list of notes.
 # The release App opens it so its checks run; without RELEASE_APP_CLIENT_ID the owner approves those runs by hand.
 on:
   push:
@@ -28,6 +29,11 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-issues: write
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
           token: ${{ steps.app-token.outputs.token || github.token }}
+      - if: ${{ steps.release.outputs.release_created == 'true' }}
+        uses: LandinHaus/workflows/actions/finish-release@<release-sha> # <version>
+        with:
+          tag: ${{ steps.release.outputs.tag_name }}

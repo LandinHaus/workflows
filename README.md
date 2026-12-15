@@ -12,6 +12,7 @@ Shared GitHub Actions workflows that give a repository its pull-request gates, C
 | `release-please.yml` | release-please with the release GitHub App token: one release pull request, then the tag and the GitHub Release | `contents: write`, `pull-requests: write`, `issues: write` |
 | `pin-auto-merge.yml` | turns on auto-merge for Dependabot pull requests that change only the pins of this repository | `contents: write`, `pull-requests: write` |
 | `publish-npm.yml` | publishes the npm packages of a release tag with provenance through npm trusted publishing, with no npm token | `contents: read`, `id-token: write` |
+| `actions/finish-release` | composite action after release-please: names the GitHub Release `<repository> v<version>` and rewrites its notes as one flat list | `contents: write` |
 | `pages.yml` | builds the site on pull requests; after each Release run and on a manual run, deploys the newest release at the root and `main` under `/next/` to GitHub Pages | `contents: read`, `pages: write`, `id-token: write` |
 
 ## Use

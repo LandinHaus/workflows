@@ -161,6 +161,19 @@ jobs:
 
 `templates/release.yml` and `templates/release-npm.yml` still run release-please in their own job.
 
+`actions/finish-release`, a composite action, gives a release created by release-please the name and notes of the release standard (https://github.com/LandinHaus/handbook/blob/main/docs/decisions/0020-release-process.md): it names the GitHub Release `<repository> v<version>` and rewrites its notes as one flat list, breaking changes first and marked `**Breaking:**`, each entry with the link to its pull request and without headings or commit links. `CHANGELOG.md` and the release pull request keep release-please's format. Run it after release-please in the same job, with the token that may edit releases (default `github.token`); a rerun leaves flat notes as they are. Immutable releases still accept a new title and notes.
+
+```yaml
+      - id: release
+        uses: googleapis/release-please-action@<sha> # <version>
+      - if: ${{ steps.release.outputs.release_created == 'true' }}
+        uses: LandinHaus/workflows/actions/finish-release@<release-sha> # <version>
+        with:
+          tag: ${{ steps.release.outputs.tag_name }}
+```
+
+A caller of `release-please.yml` runs it in a later job that needs `released` and `tag`, with `contents: write`. `templates/release-please-config.json` holds the configuration every repository shares; the caller replaces `<repository>` with its repository name and adds its packages.
+
 `publish-npm.yml`:
 
 | Input | Default | Use |
