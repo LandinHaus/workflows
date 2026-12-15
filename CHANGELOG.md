@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/LandinHaus/workflows/compare/v0.10.0...v0.10.1) (2026-12-15)
+
+
+### Bug fixes
+
+* **release:** finish-release links a BREAKING CHANGE footer's note to its pull request ([#69](https://github.com/LandinHaus/workflows/issues/69)) ([5366d51](https://github.com/LandinHaus/workflows/commit/5366d512d0cb9d350551ca627db8cc2bea3d0171))
+
 ## [0.10.0](https://github.com/LandinHaus/workflows/compare/v0.9.0...v0.10.0) (2026-12-15)
 
 
