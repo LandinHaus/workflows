@@ -4,11 +4,13 @@
 # title chore(deps) or chore(deps-dev), which the pr-title gate accepts and release-please leaves out of the release
 # notes, without Dependabot guessing the style from history.
 # Each group takes minor and patch updates only: a major opens its own pull request per dependency, so it gets its own
-# review and a failing major does not hold back the patches.
+# review and a failing major does not hold back the patches. Every entry allows 200 open pull requests, more
+# than its dependencies, so open majors cannot block the weekly group.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    open-pull-requests-limit: 200
     schedule: { interval: weekly }
     cooldown: { default-days: 3 }
     commit-message: { prefix: chore, include: scope }
@@ -17,6 +19,7 @@ updates:
       actions: { patterns: ['*'], update-types: [minor, patch] }
   - package-ecosystem: npm
     directory: /
+    open-pull-requests-limit: 200
     schedule: { interval: weekly }
     cooldown: { default-days: 3 }
     commit-message: { prefix: chore, include: scope }
@@ -24,6 +27,7 @@ updates:
       npm: { update-types: [minor, patch] }
   - package-ecosystem: pip
     directory: /
+    open-pull-requests-limit: 200
     schedule: { interval: weekly }
     cooldown: { default-days: 3 }
     commit-message: { prefix: chore, include: scope }
@@ -31,6 +35,7 @@ updates:
       pip: { update-types: [minor, patch] }
   - package-ecosystem: docker
     directory: /.devcontainer
+    open-pull-requests-limit: 200
     schedule: { interval: weekly }
     cooldown: { default-days: 3 }
     commit-message: { prefix: chore, include: scope }
