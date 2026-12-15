@@ -4,38 +4,37 @@
 # title chore(deps) or chore(deps-dev), which the pr-title gate accepts and release-please leaves out of the release
 # notes, without Dependabot guessing the style from history.
 # Each group takes minor and patch updates only: a major opens its own pull request per dependency, so it gets its own
-# review and a failing major does not hold back the patches. Every entry allows 200 open pull requests, more
-# than its dependencies, so open majors cannot block the weekly group.
+# review and a failing major does not hold back the patches.
+# Security updates are grouped the same way, in the *-security groups.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
-    open-pull-requests-limit: 200
     schedule: { interval: weekly }
     cooldown: { default-days: 3 }
     commit-message: { prefix: chore, include: scope }
     groups:
       workflows: { patterns: ['LandinHaus/workflows*'], update-types: [minor, patch] }
       actions: { patterns: ['*'], update-types: [minor, patch] }
+      actions-security: { applies-to: security-updates, patterns: ['*'], update-types: [minor, patch] }
   - package-ecosystem: npm
     directory: /
-    open-pull-requests-limit: 200
     schedule: { interval: weekly }
     cooldown: { default-days: 3 }
     commit-message: { prefix: chore, include: scope }
     groups:
-      npm: { update-types: [minor, patch] }
+      npm: { patterns: ['*'], update-types: [minor, patch] }
+      npm-security: { applies-to: security-updates, patterns: ['*'], update-types: [minor, patch] }
   - package-ecosystem: pip
     directory: /
-    open-pull-requests-limit: 200
     schedule: { interval: weekly }
     cooldown: { default-days: 3 }
     commit-message: { prefix: chore, include: scope }
     groups:
-      pip: { update-types: [minor, patch] }
+      pip: { patterns: ['*'], update-types: [minor, patch] }
+      pip-security: { applies-to: security-updates, patterns: ['*'], update-types: [minor, patch] }
   - package-ecosystem: docker
     directory: /.devcontainer
-    open-pull-requests-limit: 200
     schedule: { interval: weekly }
     cooldown: { default-days: 3 }
     commit-message: { prefix: chore, include: scope }
