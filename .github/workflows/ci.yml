@@ -60,6 +60,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Dependabot bumps only .github/workflows, so a template that pins an action (by its owner/repo) at another SHA
+      # than they do has fallen behind. An action that no workflow uses, such as ossf/scorecard-action, is a manual bump.
+      - name: Templates pin the SHAs of .github/workflows
+        run: |
+          awk '
+            match($0, /uses: [^ @.]+\/[^ @]+@[0-9a-f]+/) {
+              split(substr($0, RSTART + 6, RLENGTH - 6), ref, "@")
+              split(ref[1], name, "/")
+              repo = name[1] "/" name[2]
+              if (FILENAME ~ /^\.github\//) {
+                if (index(pins[repo], ref[2]) == 0) pins[repo] = pins[repo] " " ref[2]
+                next
+              }
+              if (repo in pins && index(pins[repo], ref[2]) == 0) {
+                printf "::error file=%s,line=%d::%s is pinned at %s; .github/workflows pins it at%s\n", FILENAME, FNR, repo, ref[2], pins[repo]
+                bad = 1
+              }
+            }
+            END { exit bad }' .github/workflows/*.yml templates/*.yml
       - name: actionlint on the templates
         run: |
           set -eu

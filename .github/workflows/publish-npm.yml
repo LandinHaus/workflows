@@ -79,7 +79,7 @@ jobs:
         if: ${{ inputs.build-command != '' }}
         env:
           BUILD_COMMAND: ${{ inputs.build-command }}
-        run: bash -e -c "$BUILD_COMMAND"
+        run: bash -eo pipefail -c "$BUILD_COMMAND"
       - name: Publish with provenance
         env:
           USE_PNPM: ${{ hashFiles('pnpm-lock.yaml') != '' }}
