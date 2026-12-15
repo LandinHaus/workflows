@@ -3,6 +3,8 @@
 # A 3-day cooldown lets a broken or malicious release be pulled first. The fixed commit prefix gives every update the
 # title chore(deps) or chore(deps-dev), which the pr-title gate accepts and release-please leaves out of the release
 # notes, without Dependabot guessing the style from history.
+# Each group takes minor and patch updates only: a major opens its own pull request per dependency, so it gets its own
+# review and a failing major does not hold back the patches.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -11,8 +13,8 @@ updates:
     cooldown: { default-days: 3 }
     commit-message: { prefix: chore, include: scope }
     groups:
-      workflows: { patterns: ['LandinHaus/workflows*'] }
-      actions: { patterns: ['*'] }
+      workflows: { patterns: ['LandinHaus/workflows*'], update-types: [minor, patch] }
+      actions: { patterns: ['*'], update-types: [minor, patch] }
   - package-ecosystem: npm
     directory: /
     schedule: { interval: weekly }
@@ -32,3 +34,5 @@ updates:
     schedule: { interval: weekly }
     cooldown: { default-days: 3 }
     commit-message: { prefix: chore, include: scope }
+    groups:
+      docker: { patterns: ['*'], update-types: [minor, patch] }
