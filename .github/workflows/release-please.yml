@@ -6,16 +6,17 @@ name: Release
 # release this run created, for a later job of the caller. The caller grants `contents`, `pull-requests` and `issues`
 # write.
 #
-# The release pull request opens with a GitHub App token when `app-client-id` is set, so its required checks run
-# without approval (a pull request changed with GITHUB_TOKEN starts no runs until someone approves them). Without it
-# the job falls back to GITHUB_TOKEN, and the owner approves the runs on the release pull request.
+# The release pull request opens with a GitHub App token when `app-client-id` or the variable RELEASE_APP_CLIENT_ID of
+# the environment `release` names the App, so its required checks run without approval (a pull request changed with
+# GITHUB_TOKEN starts no runs until someone approves them). Without either the job falls back to GITHUB_TOKEN with a
+# warning, and the owner approves the runs on the release pull request.
 on:
   workflow_call:
     inputs:
       app-client-id:
         type: string
         default: ''
-        description: The release GitHub App's client ID; empty uses GITHUB_TOKEN.
+        description: The release GitHub App's client ID; empty reads the variable RELEASE_APP_CLIENT_ID, else uses GITHUB_TOKEN.
       skip-github-release:
         type: boolean
         default: false
@@ -55,12 +56,19 @@ jobs:
       released: ${{ steps.release.outputs.releases_created }}
       tag: ${{ steps.created.outputs.tag }}
       version: ${{ steps.created.outputs.version }}
+    # Read here, where the variables of the environment `release` are set, so a caller passes no client ID.
+    env:
+      APP_CLIENT_ID: ${{ inputs.app-client-id || vars.RELEASE_APP_CLIENT_ID }}
     steps:
+      - if: ${{ env.APP_CLIENT_ID == '' }}
+        run: >-
+          echo "::warning title=Release::No release App client ID (input app-client-id or variable RELEASE_APP_CLIENT_ID):
+          release-please runs with GITHUB_TOKEN, so the checks of the release pull request wait for the owner's approval."
       - id: app-token
-        if: ${{ inputs.app-client-id != '' }}
+        if: ${{ env.APP_CLIENT_ID != '' }}
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ inputs.app-client-id }}
+          client-id: ${{ env.APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
