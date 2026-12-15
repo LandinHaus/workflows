@@ -22,7 +22,7 @@ on:
         description: Create no tag and no GitHub Release, only the release pull request; the caller's own job releases.
     outputs:
       released:
-        description: true when this run created a release; empty with skip-github-release.
+        description: true when this run created a release, else false; empty with skip-github-release.
         value: ${{ jobs.release-please.outputs.released }}
       tag:
         description: Tag of the created release, of the root package when it released, else of the first released path.
@@ -66,7 +66,7 @@ jobs:
           permission-pull-requests: write
           permission-issues: write
       - id: release
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         with:
           token: ${{ steps.app-token.outputs.token || github.token }}
           skip-github-release: ${{ inputs.skip-github-release }}

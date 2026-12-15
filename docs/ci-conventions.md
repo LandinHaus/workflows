@@ -29,7 +29,7 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 - `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, edited, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). `edited` reruns the title check after a title change. Steps that need a pull request skip on the other events and their job still reports.
 - The weekly run lets CodeQL apply new queries and zizmor's online audits report new advisories for pinned actions on code that did not change. GitHub turns a schedule off in a public repository after 60 days without activity (https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - Every workflow starts with `permissions: {}` and grants per job what that job needs. A called workflow can only lower the permissions its caller grants, so the caller grants the union the called jobs need (the table in the README).
-- Every job sets `timeout-minutes` (gates 5, the site gates of `gates.yml` 20, CodeQL 30, npm publish 20, Pages build 30 and deploy 10).
+- Every job sets `timeout-minutes` (gates 5, the site gates of `gates.yml` and the `site-broken` job of `ci.yml` 20, CodeQL 30, npm publish 20, release-please 10, finish-release 5, Pages build 30 and deploy 10, Scorecard 10).
 - Pull request runs cancel superseded runs; runs on `main` never cancel: `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`.
 - `actions/checkout` runs with `persist-credentials: false`.
 - Secrets are passed by name; `secrets: inherit` does not cross owners.
@@ -45,7 +45,8 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 - Accepted risk: a compromised release of `LandinHaus/workflows` reaches every caller without a review, after the 3-day cooldown. Immutable releases, SHA pins, zizmor and the rule that only the owner changes workflow files limit it.
 - zizmor's `dependabot-cooldown` audit asks for 7 days. `gates.yml` writes a zizmor config with 3 days when the repository has none; a repository with its own `zizmor.yml` sets `rules.dependabot-cooldown.config.days: 3` there.
 - Auto-merge turned on with `GITHUB_TOKEN` merges as `github-actions[bot]`, and GitHub starts no workflow for events caused by that token, so the pin merge itself runs no push workflow on `main`; the next push runs CI and release-please over it, and the weekly run runs CI (expected from GitHub's documentation, not yet observed).
-- Manual bumps, which Dependabot does not see: the actionlint image digest (in `gates.yml` and in the `templates` job of `ci.yml`), the zizmor version (in `gates.yml`), and the exact npm versions of `@axe-core/cli`, `@lhci/cli` and `linkinator` that the site gates run through `npx` (in `gates.yml`), each at least 3 days old like the Dependabot cooldown.
+- The templates pin each action they share with `.github/workflows` at the same SHA, which Dependabot bumps only in `.github/workflows`: the `templates` job of `ci.yml` fails on a template that pins another SHA, so a Dependabot pull request that bumps such an action needs the same bump in the templates before it merges.
+- Manual bumps, which Dependabot does not see: the pins of `ossf/scorecard-action` in `templates/scorecard.yml`, the actionlint image digest (in `gates.yml` and in the `templates` job of `ci.yml`), the zizmor version (in `gates.yml`), and the exact npm versions of `@axe-core/cli`, `@lhci/cli` and `linkinator` that the site gates run through `npx` (in `gates.yml`), each at least 3 days old like the Dependabot cooldown.
 
 ## Inputs
 
@@ -118,7 +119,7 @@ jobs:
 | `app-client-id` | empty | client ID of the owner's release GitHub App; empty opens the release pull request with `GITHUB_TOKEN`, and the owner approves its runs |
 | `skip-github-release` | `false` | `true` passes `skip-github-release` to release-please, which then only keeps the release pull request open and creates no tag and no GitHub Release; the caller's own job creates them (below) |
 
-Outputs, set when the run created a release and empty otherwise (always empty with `skip-github-release: true`, since release-please then creates nothing):
+Outputs, set when the run created a release. On a run without one, `released` is `false` and `tag` and `version` are empty; with `skip-github-release: true` all three are empty, since release-please then creates nothing. Test `released == 'true'`:
 
 | Output | Value |
 |---|---|
@@ -255,11 +256,11 @@ The error names what to add. The job reads the body from the API and reruns on `
 
 ## Tests guard
 
-With `tests-guard: true`, the job `tests-guard` runs the check the CedarLoom watcher makes before its own merge, so it holds for every merge path. It diffs the merge commit of the pull request against the base branch, with rename detection (`git diff --find-renames`). It fails, with an error on each file and line, when the change:
+With `tests-guard: true`, the job `tests-guard` runs the check the CedarLoom watcher makes before its own merge, so it holds for every merge path. It diffs the merge commit of the pull request against the base branch, with rename detection (`git diff --find-renames`). It fails, with an error on each file, when the change:
 
 - deletes a test file, or renames one to a path that loses its `*.test.*` or `*.spec.*` name, or, for a test file without such a name, its test folder. A test file moved to a path that keeps it passes, so a refactor can move test files. The CedarLoom watcher (0.37.0) counts every renamed test file as deleted, so its own merge still refuses such a move.
 - renames a file that was no test file into a test file holding `.only(` or `.skip(`: each of its lines counts as added.
-- adds a line with `.only(` or `.skip(` to a test file.
+- adds a line with `.only(` or `.skip(` to a test file. The error names that line too.
 
 A test file is a JavaScript or TypeScript file (`.js`, `.cjs`, `.mjs`, `.jsx`, `.ts`, `.cts`, `.mts`, `.tsx`) named `*.test.*` or `*.spec.*`, or under a `test`, `tests` or `__tests__` folder. Removed assertions and deleted single tests pass: refactors change them on purpose.
 
@@ -272,7 +273,7 @@ An intended change passes when an admin of the repository (the owner) adds the l
 This repository's `ci.yml` turns it on. A called workflow cannot be allowed to fail, so the job `tests-guard` of `ci.yml` runs `test/tests-guard/run.sh`. The script reads the step from `gates.yml` of the same commit. It runs the step on pull requests built in a scratch repository, with a stub for `gh`. It passes only when:
 
 - a clean change and a moved test file pass.
-- each deleted test file, test file renamed away from its test name or folder, file renamed into a test file with `.only(`, and added `.only(` and `.skip(` fails with its file and line.
+- each deleted test file and test file renamed away from its test name or folder fails with its file, and each file renamed into a test file with `.only(`, new test file with `.only(`, and added `.only(` and `.skip(` fails with its file and line.
 - only an admin's label passes.
 
 `check` lists it in `needs`.
@@ -340,7 +341,7 @@ The script replaces `.github/pull_request_template.md` and `.github/ISSUE_TEMPLA
   ```
 - The deploy fails when no published release matches `tag-pattern`, and the site stays as it was. A project switches over once a release that contains its site is published.
 - On a deploy both builds get the release tag in `SITE_RELEASE_TAG`, for a version label or links to the tag's files; a build that does not deploy gets it empty.
-- `/next/` is kept out of search: every page under it gets `<meta name="robots" content="noindex">` after its `<head>` tag, and its top-level `sitemap*.xml` files are removed. A page without a `<head>` tag, such as a site verification file, fails the deploy; a build leaves such files out when the `next-variable` is set. The root sitemap comes from the release build.
+- `/next/` is kept out of search: every page under it gets `<meta name="robots" content="noindex">` after its `<head>` tag, and its top-level `sitemap*.xml*` files, such as `sitemap.xml.gz`, are removed. A page without a `<head>` tag, such as a site verification file, fails the deploy; a build leaves such files out when the `next-variable` is set. The root sitemap comes from the release build.
 - The build of `main` may not write a `next` folder into the root: the deploy fails when the release build already has one. Every build fails when it writes no `output` folder.
 - `actions/upload-pages-artifact` leaves out hidden files and folders, such as `.well-known/`.
 - The Pages build gates no merge: `needs` of `check` names only jobs of `ci.yml`.
@@ -356,7 +357,7 @@ An owner or repository with the Actions policy `selected` and SHA pinning requir
 
 - `LandinHaus/workflows/.github/workflows/*@*` (one entry for every shared workflow; whether the wildcard matches a workflow path is not yet tested). Needed only by owners other than LandinHaus: a repository of the LandinHaus organization with the `selected` policy already allows workflows of its own owner (run 41813931310).
 - `LandinHaus/workflows/actions/*@*` for `actions/finish-release`, which every release template runs. Like the entry above, needed by owners other than LandinHaus.
-- the third-party actions used inside the shared workflows: `zizmorcore/zizmor-action@*`, `crate-ci/typos@*`, `amannn/action-semantic-pull-request@*`, `dependabot/fetch-metadata@*`, `pnpm/action-setup@*`
+- the third-party actions used inside the shared workflows: `zizmorcore/zizmor-action@*`, `crate-ci/typos@*`, `amannn/action-semantic-pull-request@*`, `dependabot/fetch-metadata@*`, `pnpm/action-setup@*`, `googleapis/release-please-action@*`
 - the third-party actions of the templates the repository uses: `re-actors/alls-green@*`, `googleapis/release-please-action@*`, `ossf/scorecard-action@*`, and `dorny/paths-filter@*` where an area filter runs
 
 ## Checklist for a new public repository

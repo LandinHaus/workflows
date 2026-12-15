@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the step "Tests guard" of .github/workflows/gates.yml of this commit on pull requests built in a scratch repository.
 # A clean change and a moved test file have to pass. Each deleted test file, test file renamed away from its test name
-# or folder, file renamed into a test file with .only(, and added .only( and .skip( has to fail with its file and line. The label tests-change-approved has to pass only when an admin added it. A
+# or folder, file renamed into a test file with .only(, new test file with .only(, and added .only( and .skip( has to fail with its file and line. The label tests-change-approved has to pass only when an admin added it. A
 # stub stands in for gh.
 set -euo pipefail
 
@@ -22,7 +22,7 @@ awk '
   }' "$root/.github/workflows/gates.yml" > "$work/guard.sh"
 grep -q 'tests-change-approved' "$work/guard.sh" || { echo "the step Tests guard was not found in gates.yml"; exit 1; }
 
-# gh api <path> --jq <expr>, answered from $STUB: events.json, and permission-<login>.json or a 404 for a login without one.
+# gh api <path> [--jq <expr>], answered from $STUB: events.json, and permission-<login>.json or a 404 for a login without one.
 mkdir "$work/bin"
 cat > "$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -62,7 +62,7 @@ base() {
   "  it.skip('is 2 later', () => expect(a).toBe(2));" '});' > src/app.test.ts
   echo 'export const helper = () => 1;' > test/helpers.js
   printf '%s\n' 'test("view", () => {' '});' > __tests__/view.tsx
-  printf '%s\n' 'export {};' > 'test/a,b:c.test.ts'
+  printf '%s\n' 'export {};' > 'test/a,b:c%d.test.ts'
   printf '%s\n' "it.only('draft', () => {});" > src/draft.ts
   git_ add -A
   git_ commit -q -m base
@@ -109,8 +109,8 @@ git_ rm -q test/helpers.js
 expect 'deleted test file fails' 1 '::error file=test/helpers.js,title=Tests guard::test/helpers.js is a deleted test file'
 
 base
-git_ rm -q 'test/a,b:c.test.ts'
-expect 'deleted test file with , and : in its name fails' 1 '::error file=test/a%2Cb%3Ac.test.ts,title=Tests guard::test/a,b:c.test.ts is a deleted test file'
+git_ rm -q 'test/a,b:c%d.test.ts'
+expect 'deleted test file with , : and % in its name fails' 1 '::error file=test/a%2Cb%3Ac%25d.test.ts,title=Tests guard::test/a,b:c%25d.test.ts is a deleted test file'
 
 base
 git_ mv src/app.test.ts src/moved.test.ts
@@ -134,14 +134,18 @@ expect 'test file renamed from a test name to only a test folder fails' 1 \
   'src/app.test.ts is a test file renamed to test/app.ts, which lost the name or folder that made it one'
 
 base
-git_ mv 'test/a,b:c.test.ts' test/abc.ts
+git_ mv 'test/a,b:c%d.test.ts' test/abc.ts
 expect 'test file renamed from a test name and folder to only the folder fails' 1 \
-  'test/a,b:c.test.ts is a test file renamed to test/abc.ts, which lost the name or folder that made it one'
+  'test/a,b:c%25d.test.ts is a test file renamed to test/abc.ts, which lost the name or folder that made it one'
 
 base
 git_ mv src/draft.ts src/draft.test.ts
 expect 'file renamed into a test file with its .only( fails' 1 \
   '::error file=src/draft.test.ts,line=1,title=Tests guard::src/draft.test.ts:1 adds .only('
+
+base
+printf '%s\n' "it('a', () => {});" "it.only('b', () => {});" > src/new.test.mts
+expect 'new .mts test file with .only( fails' 1 '::error file=src/new.test.mts,line=2,title=Tests guard::src/new.test.mts:2 adds .only('
 
 base
 sed -i.bak 's/  it(/  it.only(/' src/app.test.ts && rm src/app.test.ts.bak
@@ -153,7 +157,7 @@ expect 'added .skip( fails' 1 '::error file=__tests__/view.tsx,line=2,title=Test
 
 base
 sed -i.bak 's/  it(/  it.only(/' src/app.test.ts && rm src/app.test.ts.bak
-labeled '3 labeled admin1 tests-change-approved' '1 labeled admin1 other'
+labeled '5 unlabeled admin1 other' '3 labeled admin1 tests-change-approved'
 role admin1 admin
 expect 'label added by an admin passes' 0 '::notice title=Tests guard::admin1, an admin of the repository, added the label tests-change-approved'
 
