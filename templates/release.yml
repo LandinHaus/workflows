@@ -3,7 +3,8 @@ name: Release
 # Copy to .github/workflows/release.yml with release-please-config.json (templates/release-please-config.json) and
 # .release-please-manifest.json. release-please keeps one release pull request open; merging it tags the version and
 # creates the GitHub Release, which finish-release names "<repository> v<version>" with one flat list of notes.
-# The release App opens it so its checks run; without RELEASE_APP_CLIENT_ID the owner approves those runs by hand.
+# release-please.yml runs it in the environment `release`; the release App named there opens the release pull request
+# so its checks run, and without RELEASE_APP_CLIENT_ID the owner approves those runs by hand.
 on:
   push:
     branches: [main]
@@ -14,28 +15,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release-please:
-    runs-on: ubuntu-latest
-    # The App's private key is a secret of this environment, which only main may deploy to.
-    environment: release
-    timeout-minutes: 10
     permissions: { contents: write, pull-requests: write, issues: write }
-    outputs:
-      released: ${{ steps.release.outputs.release_created }}
-      tag: ${{ steps.release.outputs.tag_name }}
-    steps:
-      - id: app-token
-        if: ${{ vars.RELEASE_APP_CLIENT_ID != '' }}
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
-          permission-issues: write
-      - id: release
-        uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
-        with:
-          token: ${{ steps.app-token.outputs.token || github.token }}
+    uses: LandinHaus/workflows/.github/workflows/release-please.yml@<release-sha> # <version>
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
   # A job of its own, so a failed rename reruns alone and never holds back what follows the release.
   finish:
     needs: release-please

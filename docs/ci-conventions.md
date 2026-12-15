@@ -116,7 +116,7 @@ jobs:
 
 | Input | Default | Use |
 |---|---|---|
-| `app-client-id` | empty | client ID of the owner's release GitHub App; empty opens the release pull request with `GITHUB_TOKEN`, and the owner approves its runs |
+| `app-client-id` | empty | client ID of the owner's release GitHub App; empty reads the variable `RELEASE_APP_CLIENT_ID` in the job, which runs in the environment `release`. Without either the job writes a warning and opens the release pull request with `GITHUB_TOKEN`, and the owner approves its runs |
 | `skip-github-release` | `false` | `true` passes `skip-github-release` to release-please, which then only keeps the release pull request open and creates no tag and no GitHub Release; the caller's own job creates them (below) |
 
 Outputs, set when the run created a release. On a run without one, `released` is `false` and `tag` and `version` are empty; with `skip-github-release: true` all three are empty, since release-please then creates nothing. Test `released == 'true'`:
@@ -127,15 +127,13 @@ Outputs, set when the run created a release. On a run without one, `released` is
 | `tag` | tag of the release, of the root package when it released, else of the first path in release-please's `paths_released` |
 | `version` | version of that release, for example `1.2.3` |
 
-Secret `RELEASE_APP_PRIVATE_KEY`, passed by name: the App's private key. The job runs in the environment `release`, so it reads the key from that environment (checklist step 4). `app-client-id` is read in the caller's job, which runs in no environment, so the variable `RELEASE_APP_CLIENT_ID` is a repository or organization variable.
+Secret `RELEASE_APP_PRIVATE_KEY`, passed by name: the App's private key. The job runs in the environment `release`, so it reads the key and the variable `RELEASE_APP_CLIENT_ID` from that environment (checklist step 4). A caller passes `app-client-id` only for an App whose client ID is kept elsewhere.
 
 ```yaml
 jobs:
   release-please:
     permissions: { contents: write, pull-requests: write, issues: write }
     uses: LandinHaus/workflows/.github/workflows/release-please.yml@<release-sha> # <version>
-    with:
-      app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
     secrets:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 ```
@@ -154,13 +152,12 @@ jobs:
     permissions: { contents: write, pull-requests: write, issues: write }
     uses: LandinHaus/workflows/.github/workflows/release-please.yml@<release-sha> # <version>
     with:
-      app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
       skip-github-release: true
     secrets:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 ```
 
-`templates/release.yml` and `templates/release-npm.yml` still run release-please in their own job.
+`templates/release.yml` and `templates/release-npm.yml` call `release-please.yml` as above.
 
 `actions/finish-release`, a composite action, gives a release created by release-please the name and notes of the release standard (https://github.com/LandinHaus/handbook/blob/main/docs/decisions/0020-release-process.md): it names the GitHub Release `<repository> v<version>` and rewrites its notes as one flat list, breaking changes first and marked `**Breaking:**`, each entry with the link to its pull request and without headings or commit links. `CHANGELOG.md` and the release pull request keep release-please's format. It runs in a job of its own after the job that created the release, so a failed rename reruns alone and holds back no publish job; a rerun leaves flat notes as they are. Immutable releases still accept a new title and notes (https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases). The templates run it; a caller of `release-please.yml` adds the same job:
 
@@ -358,7 +355,7 @@ An owner or repository with the Actions policy `selected` and SHA pinning requir
 - `LandinHaus/workflows/.github/workflows/*@*` (one entry for every shared workflow; whether the wildcard matches a workflow path is not yet tested). Needed only by owners other than LandinHaus: a repository of the LandinHaus organization with the `selected` policy already allows workflows of its own owner (run 41813931310).
 - `LandinHaus/workflows/actions/*@*` for `actions/finish-release`, which every release template runs. Like the entry above, needed by owners other than LandinHaus.
 - the third-party actions used inside the shared workflows: `zizmorcore/zizmor-action@*`, `crate-ci/typos@*`, `amannn/action-semantic-pull-request@*`, `dependabot/fetch-metadata@*`, `pnpm/action-setup@*`, `googleapis/release-please-action@*`
-- the third-party actions of the templates the repository uses: `re-actors/alls-green@*`, `googleapis/release-please-action@*`, `ossf/scorecard-action@*`, and `dorny/paths-filter@*` where an area filter runs
+- the third-party actions of the templates the repository uses: `re-actors/alls-green@*`, `ossf/scorecard-action@*`, and `dorny/paths-filter@*` where an area filter runs
 
 ## Checklist for a new public repository
 
@@ -373,7 +370,7 @@ An owner or repository with the Actions policy `selected` and SHA pinning requir
    - immutable releases on: `gh api -X PUT repos/<owner>/<repo>/immutable-releases`, check with `gh api repos/<owner>/<repo>/immutable-releases`
    - CodeQL default setup off: `gh api -X PATCH repos/<owner>/<repo>/code-scanning/default-setup -f state=not-configured`, check with `gh api repos/<owner>/<repo>/code-scanning/default-setup --jq .state`
 3. Copy the templates, except `pin-auto-merge.yml`, and `pages.yml` only into a repository with a site; set the release SHA (section Pins and versions). Add `_typos.toml` with `[default] locale = "en-us"` for US spelling.
-4. A repository that releases: create the environment `release` with deployment branch `main` only, set in it the variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY` of its owner's release GitHub App (the release-please job of `templates/release.yml` and `templates/release-npm.yml` runs in it), and add `release-please-config.json` and `.release-please-manifest.json`. A repository with a site also sets the Pages source "GitHub Actions" (Settings, Pages) and limits the environment `github-pages` to the deployment branch `main` (Settings, Environments), and reads both back: `gh api repos/<owner>/<repo>/pages --jq .build_type` prints `workflow`, and `gh api repos/<owner>/<repo>/environments/github-pages/deployment-branch-policies --jq '[.branch_policies[].name]'` prints `["main"]`.
+4. A repository that releases: create the environment `release` with deployment branch `main` only, set in it the variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY` of its owner's release GitHub App (the job of `release-please.yml`, which the release templates call, runs in it), and add `release-please-config.json` and `.release-please-manifest.json`. A repository with a site also sets the Pages source "GitHub Actions" (Settings, Pages) and limits the environment `github-pages` to the deployment branch `main` (Settings, Environments), and reads both back: `gh api repos/<owner>/<repo>/pages --jq .build_type` prints `workflow`, and `gh api repos/<owner>/<repo>/environments/github-pages/deployment-branch-policies --jq '[.branch_policies[].name]'` prints `["main"]`.
 5. Open the first pull request. Once `check` has reported, add the ruleset of the default branch in the repository's settings (Rules, Rulesets): restrict deletions, block force pushes, require linear history and signed commits, require a pull request with squash as the only merge method and conversation resolution, require the status check `check` (source GitHub Actions) and require code scanning results from CodeQL. Check with `gh api repos/<owner>/<repo>/rules/branches/main --jq '[.[] | {type, parameters}]'`: it lists `deletion`, `non_fast_forward`, `required_linear_history`, `required_signatures`, `pull_request` with `allowed_merge_methods` `["squash"]` and `required_review_thread_resolution` `true`, `required_status_checks` with the context `check` and `integration_id` `15368`, and `code_scanning` with the tool `CodeQL`. Then turn on "Allow auto-merge" (`gh api -X PATCH repos/<owner>/<repo> -F allow_auto_merge=true`, check with `gh api repos/<owner>/<repo> --jq .allow_auto_merge`) and copy `pin-auto-merge.yml`.
 
 ## Private repositories
