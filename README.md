@@ -41,6 +41,18 @@ This repository ships a dev container under `.devcontainer/` with pinned version
 devcontainer up --workspace-folder . --docker-path podman --docker-compose-path podman-compose
 ```
 
+Run the local checks inside the container (`zizmor` uses the 3-day Dependabot cooldown config that `gates.yml` writes):
+
+```sh
+actionlint -color
+typos
+printf 'rules:\n  dependabot-cooldown:\n    config:\n      days: 3\n' > /tmp/zizmor.yml
+zizmor --offline --config /tmp/zizmor.yml .
+bash test/tests-guard/run.sh
+bash test/em-dash-emoji/run.sh
+bash test/finish-release/run.sh
+```
+
 The container mounts the checkout. It mounts the checkout's `.git` and the shared git directory read-only, so it cannot change their hooks or config. Commits run on the host.
 
 Host tools still run some files the container can change. Review its changes to `.devcontainer/`, hook configs, install scripts and `.vscode/` before you commit or start the container again. Host git run in a subfolder uses a `.git` the container planted there. Check that `find . -mindepth 2 -name .git` prints nothing.

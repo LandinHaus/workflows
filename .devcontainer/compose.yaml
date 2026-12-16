@@ -1,5 +1,8 @@
-# PROJECT, WORKSPACE and GIT_COMMON come from .env, written by initialize.sh.
+# PROJECT, WORKSPACE, GIT_DOT and GIT_COMMON come from .env, written by initialize.sh.
 name: ${PROJECT}
+# Avoid putting the container in a Podman pod, which conflicts with userns_mode in some podman-compose versions.
+x-podman:
+  in_pod: false
 services:
   app:
     build:
@@ -14,13 +17,13 @@ services:
     ulimits:
       core: 0
     # Host paths are kept so git worktree paths match on both sides. Git runs on the host, so git hooks or config
-    # written in the container would run there. Both git mounts are read-only: the checkout's .git (a file in a linked
-    # worktree, which could otherwise point host git elsewhere) and the shared git directory. In a regular clone the
-    # two are the same path. A .git the container plants in a subfolder stays possible; the README says how to check
-    # for one. Shared SELinux label (z): containers of other worktrees mount the same .git.
+    # written in the container would run there. Both git mounts are read-only: GIT_DOT (the checkout's .git file in a
+    # linked worktree, or $GIT_COMMON/objects in a plain clone to avoid duplicate mount destinations) and the shared
+    # git directory. A .git the container plants in a subfolder stays possible; the README says how to check for one.
+    # Shared SELinux label (z): containers of other worktrees mount the same .git.
     volumes:
       - ${WORKSPACE}:${WORKSPACE}:z
-      - ${WORKSPACE}/.git:${WORKSPACE}/.git:ro,z
+      - ${GIT_DOT}:${GIT_DOT}:ro,z
       - ${GIT_COMMON}:${GIT_COMMON}:ro,z
     command: sleep infinity
     environment:
