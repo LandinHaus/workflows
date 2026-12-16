@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/LandinHaus/workflows/compare/v0.11.0...v0.11.1) (2026-12-16)
+
+
+### Bug fixes
+
+* **gates:** remove Docker Hub pulls from actionlint and devcontainer ([#77](https://github.com/LandinHaus/workflows/issues/77)) ([ca15112](https://github.com/LandinHaus/workflows/commit/ca151121ab8c030d13c52bc1113e0fb4147cd27d))
+
 ## [0.11.0](https://github.com/LandinHaus/workflows/compare/v0.10.1...v0.11.0) (2026-12-16)
 
 
