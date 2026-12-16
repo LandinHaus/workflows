@@ -1,6 +1,6 @@
 # node:24.24.0-bookworm-slim (multi-arch digest), matching the Node.js 24 that CI runs. Its user node (uid 1000)
 # runs the commands.
-FROM docker.io/library/node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+FROM mirror.gcr.io/library/node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 
 # Exact Debian versions stop resolving after the next bookworm security release; bump them when the build fails.
 RUN apt-get update \
@@ -13,7 +13,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 # Exact versions of the lint and text tools that CI runs (gates.yml and ci.yml), verified by SHA-256 checksum.
-# ShellCheck 0.11.0 matches the version bundled inside docker.io/rhysd/actionlint:1.7.12.
+# ShellCheck 0.11.0 is used by actionlint for shell checks in workflow run steps.
 # jq 1.7.1 matches ubuntu-latest (Debian bookworm ships jq 1.6, which rejects `--arg label`).
 ARG ACTIONLINT_VERSION=1.7.12
 ARG SHELLCHECK_VERSION=0.11.0
