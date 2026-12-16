@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/LandinHaus/workflows/compare/v0.10.1...v0.11.0) (2026-12-16)
+
+
+### Features
+
+* **templates:** the pull request template opens with a short summary ([#73](https://github.com/LandinHaus/workflows/issues/73)) ([2a7cab5](https://github.com/LandinHaus/workflows/commit/2a7cab528d27339088297ec3fd30f1b520c4e016))
+
 ## [0.10.1](https://github.com/LandinHaus/workflows/compare/v0.10.0...v0.10.1) (2026-12-15)
 
 
