@@ -1,0 +1,101 @@
+name: Sync template pins
+
+# On a Dependabot pull request that bumps an action both .github/workflows and templates/ use, commit the same SHA and
+# version comment to templates/ on that pull request branch so the `templates` job of ci.yml stays green.
+# Runs on pull_request_target because Dependabot pull requests get a read-only GITHUB_TOKEN on pull_request. Only
+# dependabot[bot] pull requests on dependabot/* branches of this repository run; no file from the pull request is
+# checked out or executed. Commits through GitHub's createCommitOnBranch mutation (verified signature) with the release
+# GitHub App token (contents: write only), so CI runs on the new commit automatically.
+on:
+  # Gated to dependabot[bot] on dependabot/* branches of this repo; reads PR blobs via git show only.
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && startsWith(github.event.pull_request.head.ref, 'dependabot/')
+    runs-on: ubuntu-latest
+    # The release App's private key is a secret of this environment, which only main may deploy to (pull_request_target
+    # runs with GITHUB_REF on main).
+    environment: release
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      APP_CLIENT_ID: ${{ vars.RELEASE_APP_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: diff
+        name: Compute template pin updates
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "refs/pull/$PR_NUMBER/head"
+          fetched=$(git rev-parse FETCH_HEAD)
+          if [ "$fetched" != "$HEAD_SHA" ]; then
+            echo "Pull request head moved from $HEAD_SHA to $fetched; skipping superseded run."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          node scripts/sync-template-pins.mjs "$HEAD_SHA" > "$RUNNER_TEMP/additions.json"
+          count=$(jq 'length' "$RUNNER_TEMP/additions.json")
+          if [ "$count" -gt 0 ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "Template files to update ($count):"
+            jq -r '.[].path' "$RUNNER_TEMP/additions.json"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Template pins already match .github/workflows."
+          fi
+      - if: ${{ steps.diff.outputs.changed == 'true' && env.APP_CLIENT_ID == '' }}
+        run: >-
+          echo "::warning title=Sync template pins::No release App client ID (variable RELEASE_APP_CLIENT_ID):
+          committing with GITHUB_TOKEN, so CI will not re-run automatically on the sync commit."
+      - id: app-token
+        if: ${{ steps.diff.outputs.changed == 'true' && env.APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ env.APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - if: ${{ steps.diff.outputs.changed == 'true' }}
+        name: Commit updated templates to the pull request branch
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016 # GraphQL variables, not shell
+          query='mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }'
+          jq -n \
+            --arg query "$query" \
+            --arg repo "$REPO" \
+            --arg branch "$BRANCH" \
+            --arg oid "$HEAD_SHA" \
+            --slurpfile additions "$RUNNER_TEMP/additions.json" \
+            '{
+              query: $query,
+              variables: {
+                input: {
+                  branch: { repositoryNameWithOwner: $repo, branchName: $branch },
+                  expectedHeadOid: $oid,
+                  message: { headline: "chore(templates): sync action pins with workflows" },
+                  fileChanges: { additions: $additions[0] }
+                }
+              }
+            }' | gh api graphql --input - --jq '.data.createCommitOnBranch.commit.oid'

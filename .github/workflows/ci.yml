@@ -198,9 +198,22 @@ jobs:
       - name: flatten.mjs writes one flat list
         run: bash test/finish-release/run.sh
 
+  # Syncing shared action pins from .github/workflows into templates/*.yml on a fixture Dependabot branch.
+  sync-template-pins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: sync-template-pins.mjs syncs shared action pins to templates
+        run: bash test/sync-template-pins/run.sh
+
   check:
     if: always()
-    needs: [gates, templates, site-broken, tests-guard, em-dash-emoji, finish-release]
+    needs: [gates, templates, site-broken, tests-guard, em-dash-emoji, finish-release, sync-template-pins]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
