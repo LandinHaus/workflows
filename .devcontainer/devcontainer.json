@@ -1,0 +1,9 @@
+{
+  "name": "workflows",
+  "initializeCommand": ["sh", ".devcontainer/initialize.sh"],
+  "dockerComposeFile": "compose.yaml",
+  "service": "app",
+  "workspaceFolder": "${localWorkspaceFolder}",
+  "remoteUser": "node",
+  "updateRemoteUserUID": false
+}

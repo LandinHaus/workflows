@@ -33,6 +33,45 @@ Inputs, defaults and the rules a caller follows are in [docs/ci-conventions.md](
 
 Releases follow semantic versioning and are immutable. A removed or renamed input, a changed default or a changed permission need is a breaking change. Callers pin by full commit SHA with the version as a comment; there is no floating major tag.
 
+## Dev container
+
+This repository ships a dev container under `.devcontainer/` with pinned versions of Node.js 24, `actionlint`, `zizmor`, `typos`, `shellcheck`, `jq`, `git` and `python3`. Podman runs it. Start it with the [devcontainer CLI](https://github.com/devcontainers/cli):
+
+```sh
+devcontainer up --workspace-folder . --docker-path podman --docker-compose-path podman-compose
+```
+
+Run the local checks inside the container (`zizmor` uses the 3-day Dependabot cooldown config that `gates.yml` writes; `--offline` skips the online audits CI runs):
+
+```sh
+actionlint -color
+typos
+printf 'rules:\n  dependabot-cooldown:\n    config:\n      days: 3\n' > /tmp/zizmor.yml
+zizmor --offline --config /tmp/zizmor.yml .
+bash test/tests-guard/run.sh
+bash test/em-dash-emoji/run.sh
+bash test/finish-release/run.sh
+bash test/sync-template-pins/run.sh
+```
+
+The container mounts the checkout. It mounts the checkout's `.git` and the shared git directory read-only, so it cannot change their hooks or config. Commits run on the host.
+
+Host tools still run some files the container can change. Review its changes to `.devcontainer/`, hook configs, install scripts and `.vscode/` before you commit or start the container again. Host git run in a subfolder uses a `.git` the container planted there. Check that `find . -mindepth 2 -name .git` prints nothing.
+
+The devcontainer CLI forwards no credentials into the container. VS Code Dev Containers forwards the host's git and Docker credentials, copies its `.gitconfig` and mounts its Wayland socket. Turn this off in your VS Code user settings:
+
+```json
+{
+  "dev.containers.gitCredentialHelperConfigLocation": "none",
+  "dev.containers.dockerCredentialHelper": false,
+  "dev.containers.copyGitConfig": false,
+  "dev.containers.mountWaylandSocket": false,
+  "dev.containers.forwardWSLServices": false
+}
+```
+
+VS Code also forwards the host's SSH agent, found through `SSH_AUTH_SOCK` or the Windows OpenSSH agent, and its X11 display. No setting turns these off. Use the devcontainer CLI for a container without them.
+
 ## License
 
 See [LICENSE](LICENSE).
