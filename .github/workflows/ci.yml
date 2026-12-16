@@ -80,15 +80,31 @@ jobs:
             }
             END { exit bad }' .github/workflows/*.yml templates/*.yml
       - name: actionlint on the templates
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          SHELLCHECK_VERSION: 0.11.0
+          SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
         run: |
           set -eu
+          archive="$RUNNER_TEMP/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" "$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/actionlint"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/actionlint" actionlint
+          sc="$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" -o "$sc"
+          printf '%s  %s\n' "$SHELLCHECK_SHA256" "$sc" | sha256sum -c -
+          tar -xJf "$sc" -C "$RUNNER_TEMP" "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+          export PATH="$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}:$PATH"
+          shellcheck --version | grep -qx "version: ${SHELLCHECK_VERSION}"
           for f in templates/*.yml; do
             name=$(basename "$f")
             [ "$name" = dependabot.yml ] && continue
             sed -E -e 's#LandinHaus/workflows/(\.github/workflows/[a-z0-9-]+\.yml)@[^ ]+#./\1#' \
               -e 's#LandinHaus/workflows/(actions/[a-z0-9-]+)@[^ ]+#./\1#' "$f" > ".github/workflows/template-$name"
           done
-          docker run --rm -v "$PWD:/repo" -w /repo docker.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color .github/workflows/template-*.yml
+          "$RUNNER_TEMP/actionlint/actionlint" -color -shellcheck=shellcheck .github/workflows/template-*.yml
 
   # A called workflow cannot be allowed to fail, so this job reads the serve and gate run blocks and the input defaults
   # of the site job from gates.yml of this commit and runs them on test/site-broken. Each gate has to exit 1 with its
