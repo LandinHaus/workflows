@@ -51,6 +51,7 @@ zizmor --offline --config /tmp/zizmor.yml .
 bash test/tests-guard/run.sh
 bash test/em-dash-emoji/run.sh
 bash test/finish-release/run.sh
+bash test/sync-template-pins/run.sh
 ```
 
 The container mounts the checkout. It mounts the checkout's `.git` and the shared git directory read-only, so it cannot change their hooks or config. Commits run on the host.
