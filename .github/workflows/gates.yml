@@ -129,20 +129,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Pinned release binary and SHA-256 from rhysd/actionlint's checksums.txt; bumped by hand (Dependabot does not read `run:` lines).
-      # Requires shellcheck from ubuntu-latest so shell checks cannot skip silently.
+      # Pinned release binaries and SHA-256 checksums; bumped by hand (Dependabot updates only `uses:` pins).
       - name: actionlint
         env:
           ACTIONLINT_VERSION: 1.7.12
           ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          SHELLCHECK_VERSION: 0.11.0
+          SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+          PYFLAKES_VERSION: 4.1.0
+          PYFLAKES_URL: https://files.pythonhosted.org/packages/fd/52/98c9a0e4718abe887121279457bc7140115df22d714b7183880eb61e359f/pyflakes-4.1.0-py2.py3-none-any.whl
+          PYFLAKES_SHA256: b2e05e6bac8e49b67be2a6ffa63422c60f7193fc72e8180255907b41ec997dc1
         run: |
-          command -v shellcheck >/dev/null || { echo "::error::shellcheck not found on PATH"; exit 1; }
           archive="$RUNNER_TEMP/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
           curl -fsSL --proto '=https' --tlsv1.2 --retry 3 "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o "$archive"
           printf '%s  %s\n' "$ACTIONLINT_SHA256" "$archive" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/actionlint"
+          mkdir -p "$RUNNER_TEMP/actionlint" "$RUNNER_TEMP/pyflakes" "$RUNNER_TEMP/bin"
           tar -xzf "$archive" -C "$RUNNER_TEMP/actionlint" actionlint
-          "$RUNNER_TEMP/actionlint/actionlint" -color -shellcheck=shellcheck
+          sc="$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" -o "$sc"
+          printf '%s  %s\n' "$SHELLCHECK_SHA256" "$sc" | sha256sum -c -
+          tar -xJf "$sc" -C "$RUNNER_TEMP" "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+          export PATH="$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}:$PATH"
+          shellcheck --version | grep -qx "version: ${SHELLCHECK_VERSION}"
+          whl="$RUNNER_TEMP/pyflakes-${PYFLAKES_VERSION}.whl"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 "$PYFLAKES_URL" -o "$whl"
+          printf '%s  %s\n' "$PYFLAKES_SHA256" "$whl" | sha256sum -c -
+          python3 -m zipfile -e "$whl" "$RUNNER_TEMP/pyflakes"
+          printf '#!/bin/sh\nexec env PYTHONPATH="%s/pyflakes" python3 -m pyflakes "$@"\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/bin/pyflakes"
+          chmod 0755 "$RUNNER_TEMP/bin/pyflakes"
+          "$RUNNER_TEMP/bin/pyflakes" --version | grep -q "^${PYFLAKES_VERSION} "
+          "$RUNNER_TEMP/actionlint/actionlint" -color -shellcheck=shellcheck -pyflakes="$RUNNER_TEMP/bin/pyflakes"
       # zizmor asks for 7 days of Dependabot cooldown; the owner's rule is 3. A repository with its own
       # zizmor config keeps it and sets the 3 days there.
       - name: zizmor config

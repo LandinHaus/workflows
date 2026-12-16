@@ -13,7 +13,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 # Exact versions of the lint and text tools that CI runs (gates.yml and ci.yml), verified by SHA-256 checksum.
-# ShellCheck 0.11.0 is used by actionlint for shell checks in workflow run steps.
+# ShellCheck 0.11.0 matches the pin in gates.yml and ci.yml.
 # jq 1.7.1 matches ubuntu-latest (Debian bookworm ships jq 1.6, which rejects `--arg label`).
 ARG ACTIONLINT_VERSION=1.7.12
 ARG SHELLCHECK_VERSION=0.11.0
