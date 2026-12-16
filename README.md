@@ -41,7 +41,7 @@ This repository ships a dev container under `.devcontainer/` with pinned version
 devcontainer up --workspace-folder . --docker-path podman --docker-compose-path podman-compose
 ```
 
-Run the local checks inside the container (`zizmor` uses the 3-day Dependabot cooldown config that `gates.yml` writes):
+Run the local checks inside the container (`zizmor` uses the 3-day Dependabot cooldown config that `gates.yml` writes; `--offline` skips the online audits CI runs):
 
 ```sh
 actionlint -color
