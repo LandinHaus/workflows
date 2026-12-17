@@ -35,7 +35,7 @@ body:
     id: size
     attributes:
       label: Size
-      description: S or M for one pull request; L is more and splits into several issues.
+      description: S or M for one pull request; L is more and splits into several cards.
       options:
         - S
         - M
