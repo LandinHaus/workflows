@@ -31,6 +31,17 @@ body:
         - The export writes a CSV file. Check: `npm test -- export`
     validations:
       required: true
+  - type: dropdown
+    id: size
+    attributes:
+      label: Size
+      description: S or M for one pull request; L is more and splits into several cards.
+      options:
+        - S
+        - M
+        - L
+    validations:
+      required: false
   - type: textarea
     id: alternatives
     attributes:

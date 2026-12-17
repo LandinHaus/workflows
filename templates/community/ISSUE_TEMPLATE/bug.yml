@@ -42,6 +42,17 @@ body:
         - The login keeps the session after a reload. Check: `npm test -- login`
     validations:
       required: true
+  - type: dropdown
+    id: size
+    attributes:
+      label: Size
+      description: S or M for one pull request; L is more and splits into several cards.
+      options:
+        - S
+        - M
+        - L
+    validations:
+      required: false
   - type: input
     id: version
     attributes:

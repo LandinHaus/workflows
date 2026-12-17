@@ -1,7 +1,7 @@
 ---
 name: Work item
 about: A goal to build, in the goal format CedarLoom agents file.
-labels: cl:triage
+labels: cl:needs-triage
 ---
 
 **Goal:** <!-- the result wanted, in one to three sentences -->
