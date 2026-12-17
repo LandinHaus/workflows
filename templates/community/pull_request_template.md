@@ -1,4 +1,4 @@
-<!-- Title: Conventional Commits, for example `fix(scope): summary`. It becomes the squash commit. -->
+<!-- Title: Conventional Commits, for example `fix(scope): summary`. It becomes the squash commit. Add `!` (`fix(scope)!:`) only when a user's existing config, command, file format, documented interface or the state an installed version left on disk stops working until they change something; an internal refactor or rename, a new required check in the project's own CI and a rename of what no release shipped are not breaking. -->
 
 ## Summary
 
