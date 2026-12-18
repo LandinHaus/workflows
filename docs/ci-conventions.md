@@ -26,10 +26,10 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 
 ## Events, permissions, timeouts, concurrency
 
-- `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, edited, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). `edited` reruns the title check after a title change. Steps that need a pull request skip on the other events and their job still reports.
+- `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). There is no `edited` type: it would rerun every job on each body edit, release-please's edit of the release pull request included. The title and body checks read the live pull request from the API, so "Re-run failed jobs" after a fix turns them green without a push. Steps that need a pull request skip on the other events and their job still reports.
 - The weekly run lets CodeQL apply new queries and zizmor's online audits report new advisories for pinned actions on code that did not change. GitHub turns a schedule off in a public repository after 60 days without activity (https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - Every workflow starts with `permissions: {}` and grants per job what that job needs. A called workflow can only lower the permissions its caller grants, so the caller grants the union the called jobs need (the table in the README).
-- Every job sets `timeout-minutes` (gates 5, the site gates of `gates.yml` and the `site-broken` job of `ci.yml` 20, CodeQL 30, npm publish 20, release-please 10, release-pr 5, finish-release 5, sync-template-pins 5, Pages build 30 and deploy 10, Scorecard 10).
+- Every job sets `timeout-minutes` (gates 5, the site gates of `gates.yml` and the `site-broken` job of `ci.yml` 20, its `self-tests` job 10, CodeQL 30, npm publish 20, release-please 10, release-pr 5, finish-release 5, sync-template-pins 5, Pages build 30 and deploy 10, Scorecard 10).
 - Pull request runs cancel superseded runs; runs on `main` never cancel: `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`.
 - `actions/checkout` runs with `persist-credentials: false`.
 - Secrets are passed by name; `secrets: inherit` does not cross owners.
@@ -199,7 +199,7 @@ jobs:
 
 ## Title check alone
 
-A repository that runs none of the other gates yet calls `gates.yml` with `pr-title-only: true` from a workflow on `pull_request` with types `opened, edited, reopened, synchronize`. The other gate jobs skip, and the required check is `<caller job> / pr-title`. The caller still grants `contents: read`, which the skipped jobs ask for:
+A repository that runs none of the other gates yet calls `gates.yml` with `pr-title-only: true` from a workflow on `pull_request` with types `opened, reopened, synchronize`. The other gate jobs skip, and the required check is `<caller job> / pr-title`. The caller still grants `contents: read`, which the skipped jobs ask for:
 
 ```yaml
 jobs:
@@ -249,7 +249,7 @@ With `pr-body: true`, the job `pr-body` fails a pull request whose author is not
 - its body lacks one of the headings `## Summary`, `## Linked issue`, `## Done when` and `## Risk`, the four sections of the community pull request template.
 - its branch matches `^[a-z]+/[0-9]+-` (for example `fix/42-login`) and GitHub's closing issue references of the pull request lack that issue of the same repository. A `Closes #42` line in the body adds it.
 
-The error names what to add. The job reads the body from the API and reruns on `edited`, so a fixed body turns it green without a push. A caller that requires `check` covers it through `gates`; without `check` the required check is `<caller job> / pr-body`, for example `gates / pr-body`.
+The error names what to add. The job reads the body from the API, so "Re-run failed jobs" after a fix turns it green without a push. A caller that requires `check` covers it through `gates`; without `check` the required check is `<caller job> / pr-body`, for example `gates / pr-body`.
 
 ## Tests guard
 

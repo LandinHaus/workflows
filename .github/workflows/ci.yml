@@ -2,12 +2,12 @@ name: CI
 
 # This repository runs the gates it publishes, from the same commit (`./` calls), plus the template, site-broken,
 # tests-guard and em-dash-emoji checks.
-# `edited` reruns the run when a pull request title changes, so a corrected title turns `check` green without a push.
+# A corrected title or body turns `check` green by rerunning the failed jobs: no push, no `edited` trigger.
 on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, edited, reopened, synchronize]
+    types: [opened, reopened, synchronize]
   merge_group:
   schedule:
     - cron: '37 5 * * 1' # Monday 05:37, CodeQL and zizmor on unchanged code
@@ -173,78 +173,25 @@ jobs:
           expect links /missing.html
           exit "$failed"
 
-  # The tests-guard job of gates.yml passes on this repository's own changes. This job runs its step on a scratch
-  # repository. Each deleted test file, .only( and .skip( has to fail it, and only an admin's label may pass it.
-  tests-guard:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: The tests guard fails each weakened test
-        run: bash test/tests-guard/run.sh
-
-  # pin-auto-merge.yml runs only on Dependabot pull requests of its callers. This job runs its two script steps on
-  # stubbed pull requests: only a minor or patch pin update made by Dependabot alone may turn auto-merge on.
-  pin-auto-merge:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Auto-merge only minor and patch pin updates Dependabot alone made
-        run: bash test/pin-auto-merge/run.sh
-
-  # The em-dash-emoji step of gates.yml passes on this repository's files. This job runs it on scratch repositories:
+  # The scripts under test/ that guard the callers, each under 30 s, as steps of one job: a step runs when an earlier
+  # one failed, so one run reports every failing guard.
+  # tests-guard: the tests-guard job of gates.yml passes on this repository's own changes; this runs its step on a
+  # scratch repository. Each deleted test file, .only( and .skip( has to fail it, and only an admin's label may pass it.
+  # pin-auto-merge: pin-auto-merge.yml runs only on Dependabot pull requests of its callers; this runs its two script
+  # steps on stubbed pull requests, and only a minor or patch pin update made by Dependabot alone may turn auto-merge on.
+  # em-dash-emoji: the step of gates.yml passes on this repository's files; this runs it on scratch repositories, and
   # each em dash and emoji in a tracked text file has to fail it.
-  em-dash-emoji:
+  # finish-release: the flat release notes of actions/finish-release, from release-please's notes and from flat notes.
+  # sync-template-pins: syncing shared action pins from .github/workflows into templates/*.yml on a fixture branch.
+  # tsconfig-standard: bin/tsconfig-standard.mjs, which other repositories install from a release tag, on passing and
+  # failing projects.
+  # release-pr: the check of release-pr.yml on release pull requests built in a scratch repository: versions and
+  # changelogs alone are light, every other change runs full CI, and a version that does not increase fails.
+  # publish-npm: the publish step of publish-npm.yml with stubs of npm and pnpm: a package that is not on npm yet is
+  # skipped, every other one publishes, and an npm error other than E404 fails.
+  self-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: The em-dash-emoji step fails each em dash and emoji
-        run: bash test/em-dash-emoji/run.sh
-
-  # The flat release notes of actions/finish-release, from release-please's notes and from notes already flat.
-  finish-release:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: flatten.mjs writes one flat list
-        run: bash test/finish-release/run.sh
-
-  # Syncing shared action pins from .github/workflows into templates/*.yml on a fixture Dependabot branch.
-  sync-template-pins:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: sync-template-pins.mjs syncs shared action pins to templates
-        run: bash test/sync-template-pins/run.sh
-
-  # bin/tsconfig-standard.mjs, which other repositories install from a release tag, on passing and failing projects.
-  tsconfig-standard:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -255,40 +202,34 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: tsconfig-standard passes the standard and fails each departure
+      - if: ${{ !cancelled() }}
+        name: The tests guard fails each weakened test
+        run: bash test/tests-guard/run.sh
+      - if: ${{ !cancelled() }}
+        name: Auto-merge only minor and patch pin updates Dependabot alone made
+        run: bash test/pin-auto-merge/run.sh
+      - if: ${{ !cancelled() }}
+        name: The em-dash-emoji step fails each em dash and emoji
+        run: bash test/em-dash-emoji/run.sh
+      - if: ${{ !cancelled() }}
+        name: flatten.mjs writes one flat list
+        run: bash test/finish-release/run.sh
+      - if: ${{ !cancelled() }}
+        name: sync-template-pins.mjs syncs shared action pins to templates
+        run: bash test/sync-template-pins/run.sh
+      - if: ${{ !cancelled() }}
+        name: tsconfig-standard passes the standard and fails each departure
         run: bash test/tsconfig-standard/run.sh
-
-  # The check of release-pr.yml on release pull requests built in a scratch repository: versions and changelogs alone are
-  # light, every other change runs full CI, and a version that does not increase fails.
-  release-pr:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: release-pr.yml is light only for versions and changelogs
+      - if: ${{ !cancelled() }}
+        name: release-pr.yml is light only for versions and changelogs
         run: bash test/release-pr/run.sh
-
-  # The publish step of publish-npm.yml with stubs of npm and pnpm: a package that is not on npm yet is skipped, every
-  # other one publishes, and an npm error other than E404 fails.
-  publish-npm:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: publish-npm.yml skips packages that are not on npm yet
+      - if: ${{ !cancelled() }}
+        name: publish-npm.yml skips packages that are not on npm yet
         run: bash test/publish-npm/run.sh
 
   check:
     if: always()
-    needs: [gates, templates, site-broken, tests-guard, pin-auto-merge, em-dash-emoji, finish-release, sync-template-pins, tsconfig-standard, release-pr, publish-npm]
+    needs: [gates, templates, site-broken, self-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
