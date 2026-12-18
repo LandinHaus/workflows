@@ -144,6 +144,13 @@ base "jq '.packages[\".\"][\"skip-changelog\"] = true' release-please-config.jso
 bump; git_ checkout -q main -- CHANGELOG.md
 expect 'a package with skip-changelog' light
 
+base "jq '.[\"skip-changelog\"] = true | .packages[\".\"][\"skip-changelog\"] = false' release-please-config.json > c.json && mv c.json release-please-config.json"
+bump
+expect 'a package skip-changelog false under a root true' light
+
+base; bump; printf 'anything\n' > -eCHANGELOG.md
+expect 'a new file whose name starts with a hyphen' full '*.md'
+
 base 'rm CHANGELOG.md'; bump; chmod +x CHANGELOG.md
 expect 'a new executable changelog' full
 

@@ -70,8 +70,9 @@ jobs:
             . as $c | $c.packages // {} | keys[] as $p
             | select($old[0][$p] != null and $new[0][$p] != null and $old[0][$p] != $new[0][$p])
             | [$p, $old[0][$p], $new[0][$p],
-                (if ($c.packages[$p]["skip-changelog"] // $c["skip-changelog"] // false) then ""
-                 else $c.packages[$p]["changelog-path"] // $c["changelog-path"] // "CHANGELOG.md" end)]
+                ($c.packages[$p] as $v
+                 | if (if $v | has("skip-changelog") then $v["skip-changelog"] else $c["skip-changelog"] // false end) then ""
+                   else $v["changelog-path"] // $c["changelog-path"] // "CHANGELOG.md" end)]
             | @tsv' "$tmp/config.json" > "$tmp/bumps.tsv" || full "unreadable release-please configuration"
           [ -s "$tmp/bumps.tsv" ] || full "no version changed in .release-please-manifest.json"
 
@@ -103,7 +104,7 @@ jobs:
           jq -r '. as $c | $c.packages // {} | to_entries[] | .key as $p | .value as $v
             | ($p | if . == "." then "" else . + "/" end) as $pre
             | ($v["release-type"] // $c["release-type"] // "") as $t
-            | (if ($v["skip-changelog"] // $c["skip-changelog"] // false) then empty
+            | (if (if $v | has("skip-changelog") then $v["skip-changelog"] else $c["skip-changelog"] // false end) then empty
                else ":(literal)" + $pre + ($v["changelog-path"] // $c["changelog-path"] // "CHANGELOG.md") end),
               ({node: ["package.json", "package-lock.json", "npm-shrinkwrap.json"], python: ["pyproject.toml", "setup.py", "setup.cfg"],
                 simple: ["version.txt"]}[$t] // [] | .[] | ":(literal)" + $pre + .),
@@ -128,12 +129,12 @@ jobs:
           # Each file stays a regular file; only a changelog may be new.
           while read -r _ dst _ _ status file; do
             [ "$dst" = 100644 ] || full "$file: mode $dst"
-            [ "$status" = M ] || { [ "$status" = A ] && grep -qxF "$file" <<< "$changelogs"; } || full "$file: status $status"
+            [ "$status" = M ] || { [ "$status" = A ] && grep -qxF -e "$file" <<< "$changelogs"; } || full "$file: status $status"
           done < <(git diff --raw --no-renames --no-abbrev "$base" "$HEAD" | sed 's/^://' | tr '\t' ' ')
 
           pairs=$(cut -f2,3 "$tmp/bumps.tsv")
           while read -r file; do
-            if grep -qxF "$file" <<< "$changelogs"; then
+            if grep -qxF -e "$file" <<< "$changelogs"; then
               # A changelog only gains lines.
               deleted=$(git diff --numstat --no-renames "$base" "$HEAD" -- ":(literal)$file" | cut -f2)
               [ "$deleted" = 0 ] || full "$file: $deleted lines removed"
