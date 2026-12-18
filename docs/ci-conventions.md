@@ -26,11 +26,12 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 
 ## Events, permissions, timeouts, concurrency
 
-- `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). There is no `edited` type: it would rerun every job on each body edit, release-please's edit of the release pull request included. The title and body checks read the live pull request from the API, so "Re-run failed jobs" after a fix turns them green without a push. Steps that need a pull request skip on the other events and their job still reports.
+- `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). There is no `edited` type: it would rerun every job on each body edit, release-please's edit of the release pull request included. The title and body checks read the live pull request from the API, so "Re-run failed jobs" after a fix turns them green without a push. There is no merge queue; `merge_group` stays so one needs no workflow change. Steps that need a pull request skip on the other events and their job still reports.
 - The weekly run lets CodeQL apply new queries and zizmor's online audits report new advisories for pinned actions on code that did not change. GitHub turns a schedule off in a public repository after 60 days without activity (https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - Every workflow starts with `permissions: {}` and grants per job what that job needs. A called workflow can only lower the permissions its caller grants, so the caller grants the union the called jobs need (the table in the README).
 - Every job sets `timeout-minutes` (gates 5, the site gates of `gates.yml` and the `site-broken` job of `ci.yml` 20, its `self-tests` job 10, CodeQL 30, npm publish 20, release-please 10, release-pr 5, finish-release 5, sync-template-pins 5, Pages build 30 and deploy 10, Scorecard 10).
-- Pull request runs cancel superseded runs; runs on `main` never cancel: `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`.
+- Pull request runs cancel superseded runs; runs on `main` never cancel: `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`. This holds for every workflow that runs on `pull_request`, a separate `codeql.yml` included.
+- CI jobs may cache package downloads (`cache` of `actions/setup-node`, `enable-cache` of `astral-sh/setup-uv`). A workflow that publishes or deploys sets none: a pull request run can restore `main`'s cache (https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching), and zizmor's `cache-poisoning` audit flags it.
 - `actions/checkout` runs with `persist-credentials: false`.
 - Secrets are passed by name; `secrets: inherit` does not cross owners.
 
@@ -337,6 +338,7 @@ The caller grants `contents: read`. Each workflow with heavy jobs calls it once 
           allowed-skips: ${{ needs.release-pr.outputs.light == 'true' && 'release-pr, site' || 'release-pr' }}
 ```
 
+- Only release-please writes to the release branch. Another commit, such as a derived file, is outside the allowlist and runs full CI on every rewrite. A repository derives such a file on `main` or in the release run.
 - Gate only jobs that a version change cannot break: tests, builds, end-to-end and site builds. Keep the gates, CodeQL, dependency review, the title check, every check of generated files and the Windows jobs (which run on the release pull request, see the handbook's decision 0018) on the light path.
 - Never gate a caller job whose inner job names are required checks, such as `gates`: its skipped run reports under the caller job's name only.
 - Never gate CodeQL. A ruleset's code scanning rule blocks a pull request whose head has no CodeQL analysis, a light release pull request included.
@@ -387,7 +389,7 @@ This repository's `ci.yml` runs `test/publish-npm/run.sh`, which reads the steps
 
 `pages.yml` deploys one Pages artifact: the newest release at the root and `main` under `/next/`. `templates/pages.yml` is its caller.
 
-- Events: the caller runs it on `pull_request`, after each completed run of its Release workflow (`workflow_run`) and on `workflow_dispatch`. Only a `workflow_run` or `workflow_dispatch` run on `main` deploys; every other event builds the checked-out ref as the root site and deploys nothing. The caller's default branch is `main`: `workflow_run` runs on the default branch, and under any other name nothing deploys.
+- Events: the caller runs it on `pull_request` only when `ci.yml` builds no site, after each completed run of its Release workflow (`workflow_run`) and on `workflow_dispatch`. Only a `workflow_run` or `workflow_dispatch` run on `main` deploys; every other event builds the checked-out ref as the root site and deploys nothing. The caller's default branch is `main`: `workflow_run` runs on the default branch, and under any other name nothing deploys.
 - No deploy on a push to `main` or on `release`: a release created with `GITHUB_TOKEN` starts no `release` run, and a run started from a tag may not deploy to the `github-pages` environment. The Release workflow runs on every push to `main`, so the deploy after it also covers changes to `main`. A pin merge made with `GITHUB_TOKEN` starts no Release run, so `/next/` shows it after the next push.
 - A project that ships prereleases, such as tags `web-v0.3.0` marked as prerelease, passes both inputs; the newest of its prereleases and full releases is the root:
 
