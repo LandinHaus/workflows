@@ -337,10 +337,9 @@ The caller grants `contents: read`. Each workflow with heavy jobs calls it once 
           allowed-skips: ${{ needs.release-pr.outputs.light == 'true' && 'release-pr, site' || 'release-pr' }}
 ```
 
-- Gate only jobs that a version change cannot break: tests, builds, end-to-end and site builds. Keep the gates, dependency review, the title check, every check of generated files and the Windows jobs (which run on the release pull request, see the handbook's decision 0018) on the light path.
+- Gate only jobs that a version change cannot break: tests, builds, end-to-end and site builds. Keep the gates, CodeQL, dependency review, the title check, every check of generated files and the Windows jobs (which run on the release pull request, see the handbook's decision 0018) on the light path.
 - Never gate a caller job whose inner job names are required checks, such as `gates`: its skipped run reports under the caller job's name only.
-- The CodeQL job may be gated the same way. Whether a ruleset's code scanning rule accepts a release pull request without an analysis is checked on the first light release pull request of each repository.
-- A light release pull request that a ruleset still blocks gets full CI from a push by a person onto its branch.
+- Never gate CodeQL. A ruleset's code scanning rule blocks a pull request whose head has no CodeQL analysis, a light release pull request included.
 
 This repository's `ci.yml` runs `test/release-pr/run.sh`, which reads the step from `release-pr.yml` of the same commit and runs it on release pull requests built in a scratch repository. It passes only when versions and changelogs alone are light, every other change runs full CI, and a version that does not increase or lacks its changelog heading fails. `check` lists it in `needs`.
 
