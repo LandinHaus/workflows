@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.2](https://github.com/LandinHaus/workflows/compare/v0.11.1...v0.11.2) (2026-12-17)
+
+
+### Bug fixes
+
+* **templates:** sync the community templates with the CedarLoom rules ([#79](https://github.com/LandinHaus/workflows/issues/79)) ([6a69a3a](https://github.com/LandinHaus/workflows/commit/6a69a3a871eb1cf64f1bc896a703ef309486a915))
+
 ## [0.11.1](https://github.com/LandinHaus/workflows/compare/v0.11.0...v0.11.1) (2026-12-16)
 
 
