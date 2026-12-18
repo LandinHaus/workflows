@@ -16,6 +16,12 @@ on:
         type: string
         default: ''
         description: More files a light release pull request may change, git glob pathspecs, one per line.
+      derived:
+        type: string
+        default: ''
+        description: >-
+          Files the release workflow derives and writes onto the release branch, repository paths, one per line. A light
+          run accepts any edit in place to them, so the caller checks each in a job that also runs on the light path.
     outputs:
       light:
         description: true for a light release pull request, else empty.
@@ -50,6 +56,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           ALLOW: ${{ inputs.allow }}
+          DERIVED: ${{ inputs.derived }}
         run: |
           set -euo pipefail
           # Any doubt ends here with `light` unset: the caller runs full CI.
@@ -100,7 +107,7 @@ jobs:
           [ "$failed" = 0 ] || exit 1
 
           # The allowlist as git pathspecs: the manifest, each package's changelog, the files of its release type and its
-          # extra-files (a path with a leading / from the repository root), and the caller's `allow`.
+          # extra-files (a path with a leading / from the repository root), the caller's `allow` and its `derived` files.
           jq -r '. as $c | $c.packages // {} | to_entries[] | .key as $p | .value as $v
             | ($p | if . == "." then "" else . + "/" end) as $pre
             | ($v["release-type"] // $c["release-type"] // "") as $t
@@ -115,6 +122,8 @@ jobs:
             full "unreadable release-please configuration"
           echo ':(literal).release-please-manifest.json' >> "$tmp/allow"
           printf '%s\n' "${ALLOW:-}" | sed '/^[[:space:]]*$/d; s/^/:(glob)/' >> "$tmp/allow"
+          printf '%s\n' "${DERIVED:-}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d' > "$tmp/derived"
+          sed 's/^/:(literal)/' "$tmp/derived" >> "$tmp/allow"
           allow=()
           while IFS= read -r spec; do allow+=("$spec"); done < "$tmp/allow"
           changelogs=$(cut -f1,4 "$tmp/bumps.tsv" | awk -F'\t' '$2 != "" { print ($1 == "." ? "" : $1 "/") $2 }')
@@ -140,6 +149,8 @@ jobs:
               [ "$deleted" = 0 ] || full "$file: $deleted lines removed"
               continue
             fi
+            # A derived file may change in any way: the caller's own job checks its content.
+            grep -qxF -e "$file" "$tmp/derived" && continue
             # Every other file: each removed line, with each old version replaced by its new one, is its added line.
             git diff -U0 --no-color --no-ext-diff --no-textconv --no-renames "$base" "$HEAD" -- ":(literal)$file" |
               PAIRS=$pairs awk '

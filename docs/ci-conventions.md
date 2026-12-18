@@ -119,6 +119,7 @@ jobs:
 |---|---|---|
 | `app-client-id` | empty | client ID of the owner's release GitHub App; empty reads the variable `RELEASE_APP_CLIENT_ID` in the job, which runs in the environment `release`. Without either the job writes a warning and opens the release pull request with `GITHUB_TOKEN`, and the owner approves its runs |
 | `skip-github-release` | `false` | `true` passes `skip-github-release` to release-please, which then only keeps the release pull request open and creates no tag and no GitHub Release; the caller's own job creates them (below) |
+| `skip-github-pull-request` | `false` | `true` passes `skip-github-pull-request` to release-please, which then only creates the release of a merged release pull request and leaves the release pull request as it is; for a repository that refreshes it on a schedule (below) |
 
 Outputs, set when the run created a release. On a run without one, `released` is `false` and `tag` and `version` are empty; with `skip-github-release: true` all three are empty, since release-please then creates nothing. Test `released == 'true'`:
 
@@ -159,6 +160,26 @@ jobs:
 ```
 
 `templates/release.yml` and `templates/release-npm.yml` call `release-please.yml` as above.
+
+A repository that merges several times a day refreshes its release pull request once a day and on a manual run instead of after every push (the handbook's decision 0020). Its push run only releases a merged release pull request; the scheduled and manual runs also refresh the release pull request, and release a merged one a failed push run left. This repository's `release.yml` does so:
+
+```yaml
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '7 6 * * *'
+      timezone: Europe/Berlin
+  workflow_dispatch:
+jobs:
+  release-please:
+    permissions: { contents: write, pull-requests: write, issues: write }
+    uses: LandinHaus/workflows/.github/workflows/release-please.yml@<release-sha> # <version>
+    with:
+      skip-github-pull-request: ${{ github.event_name == 'push' }}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+```
 
 `actions/finish-release`, a composite action, gives a release created by release-please the name and notes of the release standard (https://github.com/LandinHaus/handbook/blob/main/docs/decisions/0020-release-process.md): it names the GitHub Release `<repository> v<version>` and rewrites its notes as one flat list, breaking changes first and marked `**Breaking:**`, each entry with the link to its pull request and without headings or commit links. The note of a `BREAKING CHANGE:` footer, which release-please writes without a link, gets the pull request of the commit whose footer it is (read from the tag's 100 newest commits) and replaces that pull request's other entry. `CHANGELOG.md` and the release pull request keep release-please's format. It runs in a job of its own after the job that created the release, so a failed rename reruns alone and holds back no publish job; a rerun leaves flat notes as they are. Immutable releases still accept a new title and notes (https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases). The templates run it; a caller of `release-please.yml` adds the same job:
 
@@ -315,6 +336,7 @@ When the release App started the run, the job fails, and with it the caller's `c
 |---|---|---|
 | `bot` | `cedarloom-release[bot]` | login of the App that opens and updates the release pull request |
 | `allow` | empty | more files a light release pull request may change, git glob pathspecs, one per line; each still passes the version-line rule |
+| `derived` | empty | files the caller's release workflow derives and writes onto the release branch, repository paths, one per line; a light run accepts any edit in place to them, so the caller checks each in a job that is not gated on `light` |
 
 The caller grants `contents: read`. Each workflow with heavy jobs calls it once and gates those jobs; a job skipped by `if` reports success, while a workflow skipped by a filter leaves its checks pending (https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks#handling-skipped-but-required-checks):
 
