@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.14.1](https://github.com/LandinHaus/workflows/compare/v0.14.0...v0.14.1) (2026-12-18)
+
+
+### Bug fixes
+
+* **pin-auto-merge:** auto-merge only minor and patch pin updates that Dependabot alone made ([#97](https://github.com/LandinHaus/workflows/issues/97)) ([5af61e4](https://github.com/LandinHaus/workflows/commit/5af61e406bea1413045112d31f6805b9b7b7330b))
+
+
+### Documentation
+
+* **ci-conventions:** worker tokens carry the workflow scope ([#96](https://github.com/LandinHaus/workflows/issues/96)) ([1fb87fa](https://github.com/LandinHaus/workflows/commit/1fb87fa6a6072a94c51fe1ce91f27eb6f5fb4907))
+
 ## [0.14.0](https://github.com/LandinHaus/workflows/compare/v0.13.3...v0.14.0) (2026-12-18)
 
 
