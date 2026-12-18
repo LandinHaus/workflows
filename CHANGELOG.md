@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/LandinHaus/workflows/compare/v0.12.0...v0.13.0) (2026-12-18)
+
+
+### Features
+
+* **release-pr:** light CI for release pull requests that change only versions ([#85](https://github.com/LandinHaus/workflows/issues/85)) ([1e7205a](https://github.com/LandinHaus/workflows/commit/1e7205a61f8c7a2ef0a6c4ef1e5160bf0e991e58))
+
 ## [0.12.0](https://github.com/LandinHaus/workflows/compare/v0.11.2...v0.12.0) (2026-12-18)
 
 
