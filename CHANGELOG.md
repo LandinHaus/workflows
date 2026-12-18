@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.2](https://github.com/LandinHaus/workflows/compare/v0.14.1...v0.14.2) (2026-12-18)
+
+
+### Documentation
+
+* **ci-conventions:** no CI rerun on edits, caches outside publishing ([#99](https://github.com/LandinHaus/workflows/issues/99)) ([b86e1a0](https://github.com/LandinHaus/workflows/commit/b86e1a0dca75278f605c88758ff1267a14c458f9))
+
 ## [0.14.1](https://github.com/LandinHaus/workflows/compare/v0.14.0...v0.14.1) (2026-12-18)
 
 
