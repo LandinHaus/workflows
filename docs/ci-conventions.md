@@ -360,7 +360,7 @@ The caller grants `contents: read`. Each workflow with heavy jobs calls it once 
           allowed-skips: ${{ needs.release-pr.outputs.light == 'true' && 'release-pr, site' || 'release-pr' }}
 ```
 
-- Only release-please writes to the release branch. Another commit, such as a derived file, is outside the allowlist and runs full CI on every rewrite. A repository derives such a file on `main` or in the release run.
+- Only the release App writes to the release branch. A file it derives there, beside release-please's commit, is named in `derived`; any other commit runs full CI on every rewrite.
 - Gate only jobs that a version change cannot break: tests, builds, end-to-end and site builds. Keep the gates, CodeQL, dependency review, the title check, every check of generated files and the Windows jobs (which run on the release pull request, see the handbook's decision 0018) on the light path.
 - Never gate a caller job whose inner job names are required checks, such as `gates`: its skipped run reports under the caller job's name only.
 - Never gate CodeQL. A ruleset's code scanning rule blocks a pull request whose head has no CodeQL analysis, a light release pull request included.
