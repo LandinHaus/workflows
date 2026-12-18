@@ -227,9 +227,26 @@ jobs:
       - name: sync-template-pins.mjs syncs shared action pins to templates
         run: bash test/sync-template-pins/run.sh
 
+  # bin/tsconfig-standard.mjs, which other repositories install from a release tag, on passing and failing projects.
+  tsconfig-standard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: tsconfig-standard passes the standard and fails each departure
+        run: bash test/tsconfig-standard/run.sh
+
   check:
     if: always()
-    needs: [gates, templates, site-broken, tests-guard, em-dash-emoji, finish-release, sync-template-pins]
+    needs: [gates, templates, site-broken, tests-guard, em-dash-emoji, finish-release, sync-template-pins, tsconfig-standard]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -18,5 +18,5 @@
     { "type": "chore", "section": "Chores", "hidden": true },
     { "type": "style", "section": "Style", "hidden": true }
   ],
-  "packages": { ".": {} }
+  "packages": { ".": { "extra-files": [{ "type": "json", "path": "package.json", "jsonpath": "$.version" }] } }
 }

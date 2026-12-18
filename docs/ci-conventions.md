@@ -281,6 +281,18 @@ With `em-dash-emoji: true`, the job `text` fails when a tracked text file holds 
 
 This repository's `ci.yml` turns it on. The job `em-dash-emoji` of `ci.yml` runs `test/em-dash-emoji/run.sh`, which reads the step from `gates.yml` of the same commit and runs it on scratch repositories. It passes only when clean, untracked, binary and skipped files pass and each em dash and emoji fails with its file, line and column. `check` lists it in `needs`.
 
+## TypeScript standard check
+
+The root package `@landinhaus/workflows` ships one bin, `tsconfig-standard`. It fails when a tracked `*tsconfig*.json`, or a config a project reference names, is not `strict`, turns a strict flag off, or misses `noUncheckedIndexedAccess`, `noImplicitOverride` or `noFallthroughCasesInSwitch`. It reads each config as the consumer's own `tsc --showConfig` resolves it.
+
+A repository installs it as a dev dependency pinned to a release tag, without a registry:
+
+```sh
+npm install --save-dev --save-exact github:LandinHaus/workflows#v<version>
+```
+
+Its `typecheck` script runs `tsconfig-standard` before `tsc`. The package holds no dependencies, so the consumer's lockfile gains one entry. `test/tsconfig-standard/run.sh` runs the bin on passing and failing projects, and the job `tsconfig-standard` of `ci.yml` runs it.
+
 ## Community templates
 
 `templates/community/` is the one source of the pull request template and the issue templates of every owner (CedarLoom, RangeFoundry, LandinHaus, filamend, eikelandin): `pull_request_template.md` and `ISSUE_TEMPLATE/` with the bug, feature and question forms, `config.yml` and `work.md`, a work item in the goal format of CedarLoom (`node plugins/cedarloom/skills/workflow/text.mts goal` in CedarLoom/cedarloom). GitHub applies them to every repository of the owner without its own `.github/ISSUE_TEMPLATE/` or pull request template (https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/creating-a-default-community-health-file).
