@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.2](https://github.com/LandinHaus/workflows/compare/v0.13.1...v0.13.2) (2026-12-18)
+
+
+### Bug fixes
+
+* **release-pr:** full CI for unusual file names, prereleases and unreadable configs ([#89](https://github.com/LandinHaus/workflows/issues/89)) ([6acce4b](https://github.com/LandinHaus/workflows/commit/6acce4bfa374096e62ab2574cbc4d27348df2008))
+
 ## [0.13.1](https://github.com/LandinHaus/workflows/compare/v0.13.0...v0.13.1) (2026-12-18)
 
 
