@@ -10,6 +10,7 @@ Shared GitHub Actions workflows that give a repository its pull-request gates, C
 | `gates.yml` | actionlint and zizmor on the workflows, typos on the text, dependency review with a license allow-list, Conventional Commits pull request titles; optional axe, Lighthouse CI and broken-link gates on the built site; with `pr-body`, the pull request body; with `tests-guard`, deleted test files and added `.only(` or `.skip(`; with `em-dash-emoji`, em dashes and emojis in tracked text files | `contents: read`, `pull-requests: read` |
 | `codeql.yml` | CodeQL advanced setup for a JSON list of languages | `security-events: write`, `contents: read`, `actions: read` |
 | `release-please.yml` | release-please with the release GitHub App token: one release pull request, then the tag and the GitHub Release | `contents: write`, `pull-requests: write`, `issues: write` |
+| `release-pr.yml` | tells the caller whether a release pull request changes only versions and changelogs, so its heavy jobs can skip ([Release pull requests](docs/ci-conventions.md#release-pull-requests)) | `contents: read` |
 | `pin-auto-merge.yml` | turns on auto-merge for Dependabot pull requests that change only the pins of this repository | `contents: write`, `pull-requests: write` |
 | `publish-npm.yml` | publishes the npm packages of a release tag with provenance through npm trusted publishing, with no npm token | `contents: read`, `id-token: write` |
 | `actions/finish-release` | composite action after release-please: names the GitHub Release `<repository> v<version>` and rewrites its notes as one flat list | `contents: write` |
@@ -53,6 +54,7 @@ bash test/tests-guard/run.sh
 bash test/em-dash-emoji/run.sh
 bash test/finish-release/run.sh
 bash test/sync-template-pins/run.sh
+bash test/release-pr/run.sh
 ```
 
 The container mounts the checkout. It mounts the checkout's `.git` and the shared git directory read-only, so it cannot change their hooks or config. Commits run on the host.

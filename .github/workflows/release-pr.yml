@@ -1,0 +1,159 @@
+name: Release pull request
+
+# Reusable: tells a caller whether the pull request is a light release pull request: opened and last changed by the
+# release App on release-please's branch, and changing nothing but versions and changelogs. The caller skips its heavy
+# jobs by `if: ${{ !cancelled() && needs.release-pr.outputs.light != 'true' }}`; every other pull request, a failed
+# check and every other event leave `light` empty and run full CI. On a release pull request the job also fails when a
+# version does not increase or its changelog lacks the heading. The caller grants `contents: read`.
+on:
+  workflow_call:
+    inputs:
+      bot:
+        type: string
+        default: cedarloom-release[bot]
+        description: Login of the App that opens and updates the release pull request.
+      allow:
+        type: string
+        default: ''
+        description: More files a light release pull request may change, git glob pathspecs, one per line.
+    outputs:
+      light:
+        description: true for a light release pull request, else empty.
+        value: ${{ jobs.release-pr.outputs.light }}
+
+permissions: {}
+
+jobs:
+  release-pr:
+    # Skipped without a runner on every other pull request and event. github.actor is the account whose push or edit
+    # started this run, so a person's push onto the release branch runs full CI.
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && startsWith(github.head_ref, 'release-please--branches--')
+      && github.event.pull_request.user.login == inputs.bot
+      && github.actor == inputs.bot
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      light: ${{ steps.check.outputs.light }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Release pull request check
+        id: check
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          ALLOW: ${{ inputs.allow }}
+        run: |
+          set -euo pipefail
+          # Any doubt ends here with `light` unset: the caller runs full CI.
+          full() { echo "::notice title=Release pull request::full CI: $1"; exit 0; }
+          tmp=$(mktemp -d)
+          base=$(git merge-base "$BASE" "$HEAD") || full "no merge base of $BASE and $HEAD"
+          # The allowlist and the old versions come from the base, which this pull request cannot change.
+          git show "$base:release-please-config.json" > "$tmp/config.json" 2> /dev/null || full "no release-please-config.json"
+          git show "$base:.release-please-manifest.json" > "$tmp/old.json" 2> /dev/null || full "no manifest at the base"
+          git show "$HEAD:.release-please-manifest.json" > "$tmp/new.json" 2> /dev/null || full "no manifest at the head"
+
+          # Each package whose version changed: path, old version, new version and changelog path.
+          jq -r --slurpfile old "$tmp/old.json" --slurpfile new "$tmp/new.json" '
+            . as $c | $c.packages // {} | keys[] as $p
+            | select($old[0][$p] != null and $new[0][$p] != null and $old[0][$p] != $new[0][$p])
+            | [$p, $old[0][$p], $new[0][$p], ($c.packages[$p]["changelog-path"] // $c["changelog-path"] // "CHANGELOG.md")]
+            | @tsv' "$tmp/config.json" > "$tmp/bumps.tsv" || full "unreadable release-please configuration"
+          [ -s "$tmp/bumps.tsv" ] || full "no version changed in .release-please-manifest.json"
+
+          # Release checks, failing the job: each version increases and its changelog has its heading.
+          semver='^[0-9]+[.][0-9]+[.][0-9]+$'
+          failed=0
+          while IFS=$'\t' read -r path old new changelog; do
+            prefix=$([ "$path" = . ] || printf '%s/' "$path")
+            if ! [[ $old =~ $semver && $new =~ $semver ]] || [ "$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -n 1)" != "$new" ]; then
+              echo "::error title=Release pull request::$path: version $old -> $new does not increase"
+              failed=1
+            fi
+            # grep without -q reads to the end, so git show gets no SIGPIPE under pipefail.
+            if ! git show "$HEAD:$prefix$changelog" 2> /dev/null | grep -E "^#{2,3} \[?${new//./[.]}\]?([ (]|$)" > /dev/null; then
+              echo "::error title=Release pull request::$prefix$changelog has no heading for $new"
+              failed=1
+            fi
+          done < "$tmp/bumps.tsv"
+          [ "$failed" = 0 ] || exit 1
+
+          # The allowlist as git pathspecs: the manifest, each package's changelog, the files of its release type and its
+          # extra-files, and the caller's `allow`.
+          {
+            echo ':(literal).release-please-manifest.json'
+            jq -r '. as $c | $c.packages // {} | to_entries[] | .key as $p | .value as $v
+              | ($p | if . == "." then "" else . + "/" end) as $pre
+              | ($v["release-type"] // $c["release-type"] // "") as $t
+              | (":(literal)" + $pre + ($v["changelog-path"] // $c["changelog-path"] // "CHANGELOG.md")),
+                ({node: ["package.json", "package-lock.json", "npm-shrinkwrap.json"], python: ["pyproject.toml", "setup.py", "setup.cfg"],
+                  simple: ["version.txt"]}[$t] // [] | .[] | ":(literal)" + $pre + .),
+                (($v["extra-files"] // []) + ($c["extra-files"] // []) | .[]
+                  | if type == "string" then {path: .} else . end
+                  | (if .glob then ":(glob)" else ":(literal)" end) + $pre + (.path | ltrimstr("/")))' "$tmp/config.json"
+            printf '%s\n' "${ALLOW:-}" | sed '/^[[:space:]]*$/d; s/^/:(glob)/'
+          } > "$tmp/allow"
+          allow=()
+          while IFS= read -r spec; do allow+=("$spec"); done < "$tmp/allow"
+          changelogs=$(cut -f1,4 "$tmp/bumps.tsv" | awk -F'\t' '{ print ($1 == "." ? "" : $1 "/") $2 }')
+
+          git diff --name-only --no-renames "$base" "$HEAD" | sort > "$tmp/changed"
+          git diff --name-only --no-renames "$base" "$HEAD" -- "${allow[@]}" | sort > "$tmp/allowed"
+          outside=$(comm -23 "$tmp/changed" "$tmp/allowed")
+          [ -z "$outside" ] || full "changes outside the release files: $(echo "$outside" | head -n 5 | tr '\n' ' ')"
+
+          # Each file stays a regular file; only a changelog may be new.
+          while read -r _ dst _ _ status file; do
+            if [ "$status" = A ] && grep -qxF "$file" <<< "$changelogs"; then continue; fi
+            [ "$status" = M ] && [ "$dst" = 100644 ] || full "$file: status $status, mode $dst"
+          done < <(git diff --raw --no-renames --no-abbrev "$base" "$HEAD" | tr -d ':' | tr '\t' ' ')
+
+          pairs=$(cut -f2,3 "$tmp/bumps.tsv")
+          while read -r file; do
+            if grep -qxF "$file" <<< "$changelogs"; then
+              # A changelog only gains lines.
+              deleted=$(git diff --numstat --no-renames "$base" "$HEAD" -- "$file" | cut -f2)
+              [ "$deleted" = 0 ] || full "$file: $deleted lines removed"
+              continue
+            fi
+            # Every other file: each removed line, with each old version replaced by its new one, is its added line.
+            git diff -U0 --no-color --no-ext-diff --no-textconv --no-renames "$base" "$HEAD" -- "$file" |
+              PAIRS=$pairs awk '
+                BEGIN { n = split(ENVIRON["PAIRS"], l, "\n"); for (i = 1; i <= n; i++) { split(l[i], p, "\t"); old[i] = p[1]; new[i] = p[2] } }
+                # Replaces a version only where no digit or dot touches it, so 1.0.0 never matches inside 11.0.0.
+                function swap(s,   i, m, out, at, b, a) {
+                  for (i = 1; i <= n; i++) {
+                    out = ""; m = length(old[i])
+                    while ((at = index(s, old[i])) > 0) {
+                      b = at > 1 ? substr(s, at - 1, 1) : substr(out, length(out), 1)
+                      a = substr(s, at + m, 1)
+                      out = out substr(s, 1, at - 1) (b !~ /[0-9.]/ && a !~ /[0-9.+-]/ ? new[i] : old[i])
+                      s = substr(s, at + m)
+                    }
+                    s = out s
+                  }
+                  return s
+                }
+                function flush(   i) {
+                  if (!hunk) return
+                  if (nr == 0 || nr != na) bad = 1
+                  for (i = 1; i <= nr; i++) if (swap(r[i]) != a[i]) bad = 1
+                  nr = na = 0
+                }
+                /^Binary files/ { bad = 1 }
+                /^@@/ { flush(); hunk = 1; next }
+                hunk && /^-/ { r[++nr] = substr($0, 2); next }
+                hunk && /^\+/ { a[++na] = substr($0, 2); next }
+                END { flush(); if (!hunk) bad = 1; exit bad }' || full "$file: a change other than the version"
+          done < "$tmp/changed"
+
+          echo "light=true" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Release pull request::light: versions and changelogs only"

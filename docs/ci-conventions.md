@@ -29,7 +29,7 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 - `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, edited, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). `edited` reruns the title check after a title change. Steps that need a pull request skip on the other events and their job still reports.
 - The weekly run lets CodeQL apply new queries and zizmor's online audits report new advisories for pinned actions on code that did not change. GitHub turns a schedule off in a public repository after 60 days without activity (https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - Every workflow starts with `permissions: {}` and grants per job what that job needs. A called workflow can only lower the permissions its caller grants, so the caller grants the union the called jobs need (the table in the README).
-- Every job sets `timeout-minutes` (gates 5, the site gates of `gates.yml` and the `site-broken` job of `ci.yml` 20, CodeQL 30, npm publish 20, release-please 10, finish-release 5, sync-template-pins 5, Pages build 30 and deploy 10, Scorecard 10).
+- Every job sets `timeout-minutes` (gates 5, the site gates of `gates.yml` and the `site-broken` job of `ci.yml` 20, CodeQL 30, npm publish 20, release-please 10, release-pr 5, finish-release 5, sync-template-pins 5, Pages build 30 and deploy 10, Scorecard 10).
 - Pull request runs cancel superseded runs; runs on `main` never cancel: `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`.
 - `actions/checkout` runs with `persist-credentials: false`.
 - Secrets are passed by name; `secrets: inherit` does not cross owners.
@@ -292,6 +292,56 @@ npm install --save-dev --save-exact github:LandinHaus/workflows#v<version>
 ```
 
 Its `typecheck` script runs `tsconfig-standard` before `tsc`. The package holds no dependencies, so the consumer's lockfile gains one entry. `test/tsconfig-standard/run.sh` runs the bin on passing and failing projects, and the job `tsconfig-standard` of `ci.yml` runs it.
+
+## Release pull requests
+
+`release-pr.yml` gives a release pull request of release-please a light CI run when it changes nothing but versions and changelogs. Its output `light` is `true` only then; on every other pull request, event and doubt it is empty, and the caller runs full CI.
+
+The job runs only when the event is `pull_request`, the head branch is in the same repository and starts with `release-please--branches--`, and both the pull request's author and the account whose push or edit started the run (`github.actor`) are the release App (input `bot`, default `cedarloom-release[bot]`). On every other pull request it is skipped without a runner. A person who pushes onto the release branch gets full CI.
+
+It then reads, from the merge base, `release-please-config.json` and `.release-please-manifest.json`, and `light` is `true` only when:
+
+- the manifest at the head raises at least one package's version;
+- every changed file is on the allowlist: the manifest, each package's changelog (`changelog-path`, default `CHANGELOG.md`), the files of its `release-type` (node: `package.json`, `package-lock.json`, `npm-shrinkwrap.json`; python: `pyproject.toml`, `setup.py`, `setup.cfg`; simple: `version.txt`), its `extra-files` (as globs where `glob` is `true`) and the input `allow`;
+- every changed file stays a regular file with mode `100644`; only a changelog may be new;
+- a changelog only gains lines;
+- in every other file, each removed line with the old version replaced by the new one (only where no digit or dot touches it) equals its added line. A dependency bump, a new script, a reformatted file or any other edit runs full CI.
+
+On a release pull request the job fails, and with it the caller's `check`, when a new version does not increase or its changelog has no `## [<version>]` heading.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `bot` | `cedarloom-release[bot]` | login of the App that opens and updates the release pull request |
+| `allow` | empty | more files a light release pull request may change, git glob pathspecs, one per line; each still passes the version-line rule |
+
+The caller grants `contents: read`. Each workflow with heavy jobs calls it once and gates those jobs; a job skipped by `if` reports success, while a workflow skipped by a filter leaves its checks pending (https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks#handling-skipped-but-required-checks):
+
+```yaml
+  release-pr:
+    permissions: { contents: read }
+    uses: LandinHaus/workflows/.github/workflows/release-pr.yml@<release-sha> # <version>
+  site:
+    needs: release-pr
+    # !cancelled() keeps the job when release-pr failed or skipped: then light is empty and the job runs.
+    if: ${{ !cancelled() && needs.release-pr.outputs.light != 'true' }}
+  check:
+    if: always()
+    needs: [gates, release-pr, site]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: re-actors/alls-green@<sha> # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
+          allowed-skips: ${{ needs.release-pr.outputs.light == 'true' && 'release-pr, site' || 'release-pr' }}
+```
+
+- Gate only jobs that a version change cannot break: tests, builds, end-to-end and site builds. Keep the gates, dependency review, the title check and every check of generated files on the light path.
+- Never gate a caller job whose inner job names are required checks, such as `gates`: its skipped run reports under the caller job's name only.
+- The CodeQL job may be gated the same way. Whether a ruleset's code scanning rule accepts a release pull request without an analysis is checked on the first light release pull request of each repository.
+- A light release pull request that a ruleset still blocks gets full CI from a push by a person onto its branch.
+
+This repository's `ci.yml` runs `test/release-pr/run.sh`, which reads the step from `release-pr.yml` of the same commit and runs it on release pull requests built in a scratch repository. It passes only when versions and changelogs alone are light, every other change runs full CI, and a version that does not increase or lacks its changelog heading fails. `check` lists it in `needs`.
 
 ## Community templates
 
