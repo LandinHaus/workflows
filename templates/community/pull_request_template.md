@@ -2,7 +2,8 @@
 
 ## Summary
 
-<!-- A few plain words: what changed and why, for someone who does not know the code. -->
+<!-- A few plain words: what changed and why, for someone who does not know the code.
+UI change: add before and after screenshots here. -->
 
 ## Linked issue
 
