@@ -24,9 +24,25 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 - A required check that never reported blocks every merge, so the ruleset with `check` is applied after `ci.yml` ran once.
 - CodeQL stays out of `needs`: the ruleset's code scanning rule enforces its result.
 
+## What runs and why
+
+A check stays when it catches a fault no other job catches, or is a control the owner requires. Each gate was measured over every CI run of the six repositories from 2026-12-02 to 2026-12-18 (about 560 runs): how often it failed, and whether the failure was a real finding or noise (a false positive, an ignore entry, a fix to the check itself, an infrastructure flake).
+
+| Check | Runs on | Why it stays | Cost per run |
+|---|---|---|---|
+| zizmor (job `zizmor`) | every event | the security audit of workflows, required by the owner; the weekly run reports new advisories for pinned actions | 14 s |
+| dependency review | pull requests | vulnerabilities and licenses of new dependencies, required by the owner | 4 s |
+| pull request title | pull requests | release-please versions and the changelog come from the squash title; a wrong title releases nothing, silently | 4 s |
+| pull request body (`pr-body`, opt in) | pull requests not opened by a bot | caught the missing `## Risk`, `## Linked issue` and the other template headings three times, each fixed by an edit | 3 s |
+| CodeQL | every event | required by the owner | 40 s |
+| site gates (`a11y`, `perf`, `links`, opt in) | callers that build a site | no caller has turned them on; this repository proves them on `test/site` and `test/site-broken`, only on a pull request that changes them | 69 s and 63 s |
+| `templates`, `self-tests` | this repository | `templates` fails when a template pin drifts, which starts `sync-template-pins.yml`; `self-tests` runs the scripts under `test/` that callers install or run | 7 s and 14 s |
+
+Removed after the measurement, with no real catch in the window: actionlint (0 failures in 486 completed runs), typos (3 failures in 315, each a false positive), the em dash and emoji check (0 in 90), the tests guard (0 in 216, and the CedarLoom watcher makes the same check before its own merge) and the actionlint pass over the templates. A job that needs a pull request skips on every other event, which saved a runner start in 40 percent of the runs.
+
 ## Events, permissions, timeouts, concurrency
 
-- `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). There is no `edited` type: it would rerun every job on each body edit, release-please's edit of the release pull request included. The title and body checks read the live pull request from the API, so "Re-run failed jobs" after a fix turns them green without a push. There is no merge queue; `merge_group` stays so one needs no workflow change. Steps that need a pull request skip on the other events and their job still reports.
+- `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). There is no `edited` type: it would rerun every job on each body edit, release-please's edit of the release pull request included. The title and body checks read the live pull request from the API, so "Re-run failed jobs" after a fix turns them green without a push. There is no merge queue; `merge_group` stays so one needs no workflow change. Jobs that need a pull request (dependency review, title, body) skip on the other events and start no runner.
 - The weekly run lets CodeQL apply new queries and zizmor's online audits report new advisories for pinned actions on code that did not change. GitHub turns a schedule off in a public repository after 60 days without activity (https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - Every workflow starts with `permissions: {}` and grants per job what that job needs. A called workflow can only lower the permissions its caller grants, so the caller grants the union the called jobs need (the table in the README).
 - Every job sets `timeout-minutes` (gates 5, the site gates of `gates.yml` and the `site-broken` job of `ci.yml` 20, its `self-tests` job 10, CodeQL 30, npm publish 20, release-please 10, release-pr 5, finish-release 5, sync-template-pins 5, Pages build 30 and deploy 10, Scorecard 10).
@@ -47,7 +63,7 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 - zizmor's `dependabot-cooldown` audit asks for 7 days. `gates.yml` writes a zizmor config with 3 days when the repository has none; a repository with its own `zizmor.yml` sets `rules.dependabot-cooldown.config.days: 3` there.
 - Auto-merge turned on with `GITHUB_TOKEN` merges as `github-actions[bot]`, and GitHub starts no workflow for events caused by that token, so the pin merge itself runs no push workflow on `main`; the next push runs CI and release-please over it, and the weekly run runs CI (expected from GitHub's documentation, not yet observed).
 - The templates pin each action they share with `.github/workflows` at the same SHA, and the `templates` job of `ci.yml` fails when a template drifts. Dependabot's `github-actions` ecosystem is documented for `/` (`/.github/workflows` and root `action.yml`, https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#directories-or-directory), and cross-directory `group-by: dependency-name` skips security updates and cannot pair different subpath dependency names such as `github/codeql-action/init` and `github/codeql-action/upload-sarif`. Instead, `.github/workflows/sync-template-pins.yml` triggers via `workflow_run` after a failed `CI` run on a Dependabot pull request of this repository, applies the bumped SHAs and version comments from `.github/workflows/*.yml` to `templates/*.yml` via `scripts/sync-template-pins.mjs`, and commits them through GitHub's `createCommitOnBranch` mutation with `[dependabot skip]` in the commit body (so Dependabot can still rebase) using the release App token (`contents: write` only, required) so CI re-runs green automatically. `.github/dependabot.yml` groups `github/codeql-action*` major updates so `init` and `analyze` bump together; if a major security update ever splits them across pull requests, update the remaining subpath and `templates/scorecard.yml` together by hand.
-- Manual bumps, which Dependabot does not see: the pins of `ossf/scorecard-action` in `templates/scorecard.yml`, the actionlint, ShellCheck and pyflakes release pins and SHA-256 checksums (in `gates.yml` and in the `templates` job of `ci.yml`), the zizmor version (in `gates.yml`), the dev container base image digest and pinned tool versions/checksums (in `.devcontainer/Dockerfile`), and the exact npm versions of `@axe-core/cli`, `@lhci/cli` and `linkinator` that the site gates run through `npx` (in `gates.yml`), each at least 3 days old like the Dependabot cooldown.
+- Manual bumps, which Dependabot does not see: the pins of `ossf/scorecard-action` in `templates/scorecard.yml`, the zizmor version (in `gates.yml`), the dev container base image digest and pinned tool versions/checksums (in `.devcontainer/Dockerfile`), and the exact npm versions of `@axe-core/cli`, `@lhci/cli` and `linkinator` that the site gates run through `npx` (in `gates.yml`), each at least 3 days old like the Dependabot cooldown.
 
 ## Inputs
 
@@ -60,9 +76,6 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 | `fail-on-severity` | `high` | lowest vulnerability severity that fails dependency review |
 | `pr-title-types` | `feat fix perf refactor docs test build ci chore revert style`, one per line | Conventional Commits types a title may use |
 | `pr-title-subject-pattern` | empty | JavaScript regular expression the whole subject of a title (after the type and scope) matches, passed to `subjectPattern` of [action-semantic-pull-request](https://github.com/amannn/action-semantic-pull-request#configuration); empty checks no subject. The failure message names the pattern |
-| `typos-config` | empty | path to a typos config; empty lets typos find `_typos.toml` |
-| `em-dash-emoji` | `false` | `true` fails when a tracked text file holds an em dash or an emoji (section Em dash and emoji) |
-| `em-dash-emoji-skip` | `**/CHANGELOG.md` | [git glob pathspecs](https://git-scm.com/docs/gitglossary#Documentation/gitglossary.txt-glob), one per line, of tracked files `em-dash-emoji` skips; the default skips the changelogs release-please writes |
 | `dependency-review` | `true` | dependency review on pull requests; `false` only in a private repository without GitHub Code Security (section Private repositories) |
 | `pr-title-only` | `false` | `true` runs only the pull request title check, for a repository that runs no other gate yet (section Title check alone); the body check still runs when `pr-body` is `true` |
 | `a11y` | `false` | `true` runs axe on `site-urls` of the built site and fails on a serious or critical violation (section Site gates) |
@@ -75,7 +88,6 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 | `perf-max-total-kib` | `1600` | most KiB each URL transfers in all |
 | `perf-max-script-kib` | `300` | most KiB of scripts each URL transfers |
 | `pr-body` | `false` | `true` checks the body of a pull request not opened by a bot against the community template (section Pull request body) |
-| `tests-guard` | `false` | `true` fails a pull request that deletes a JavaScript or TypeScript test file or adds `.only(` or `.skip(` to one, unless an admin added the label `tests-change-approved` (section Tests guard) |
 
 A gates call whose titles carry no em dash and no emoji (this repository's `ci.yml` passes the same pattern):
 
@@ -262,7 +274,7 @@ jobs:
       perf-max-script-kib: 200
 ```
 
-This repository's `ci.yml` runs the three gates on `test/site`, which passes them. `test/site-broken` fails each of them: a button without a name (axe `button-name`, critical), a link to a missing page, and a script that blocks the main thread for 3 seconds (performance score about 0.56). A called workflow cannot be allowed to fail, so the job `site-broken` of `ci.yml` reads the serve and gate run blocks and the input defaults of the job `site` from `gates.yml` of the same commit with `yq`, runs them on `test/site-broken`, and passes only when each gate exits 1 with its expected finding: `button-name` for `a11y`, the `categories:performance` score row for `perf` and `/missing.html` for `links`. `check` lists it in `needs`.
+This repository's `ci.yml` runs the three gates on `test/site`, which passes them, in a pull request only when it changes `gates.yml`, `ci.yml` or `test/site*`; the job `scope` decides, and every other event runs them. `test/site-broken` fails each of them: a button without a name (axe `button-name`, critical), a link to a missing page, and a script that blocks the main thread for 3 seconds (performance score about 0.56). A called workflow cannot be allowed to fail, so the job `site-broken` of `ci.yml` reads the serve and gate run blocks and the input defaults of the job `site` from `gates.yml` of the same commit with `yq`, runs them on `test/site-broken`, and passes only when each gate exits 1 with its expected finding: `button-name` for `a11y`, the `categories:performance` score row for `perf` and `/missing.html` for `links`. `check` lists it in `needs` and allows its skip.
 
 ## Pull request body
 
@@ -272,36 +284,6 @@ With `pr-body: true`, the job `pr-body` fails a pull request whose author is not
 - its branch matches `^[a-z]+/[0-9]+-` (for example `fix/42-login`) and GitHub's closing issue references of the pull request lack that issue of the same repository. A `Closes #42` line in the body adds it.
 
 The error names what to add. The job reads the body from the API, so "Re-run failed jobs" after a fix turns it green without a push. A caller that requires `check` covers it through `gates`; without `check` the required check is `<caller job> / pr-body`, for example `gates / pr-body`.
-
-## Tests guard
-
-With `tests-guard: true`, the job `tests-guard` runs the check the CedarLoom watcher makes before its own merge, so it holds for every merge path. It diffs the merge commit of the pull request against the base branch, with rename detection (`git diff --find-renames`). It fails, with an error on each file, when the change:
-
-- deletes a test file, or renames one to a path that loses its `*.test.*` or `*.spec.*` name, or, for a test file without such a name, its test folder. A test file moved to a path that keeps it passes, so a refactor can move test files. The CedarLoom watcher (0.37.0) counts every renamed test file as deleted, so its own merge still refuses such a move.
-- renames a file that was no test file into a test file holding `.only(` or `.skip(`: each of its lines counts as added.
-- adds a line with `.only(` or `.skip(` to a test file. The error names that line too.
-
-A test file is a JavaScript or TypeScript file (`.js`, `.cjs`, `.mjs`, `.jsx`, `.ts`, `.cts`, `.mts`, `.tsx`) named `*.test.*` or `*.spec.*`, or under a `test`, `tests` or `__tests__` folder. Removed assertions and deleted single tests pass: refactors change them on purpose.
-
-An intended change passes when an admin of the repository (the owner) adds the label `tests-change-approved`. A label added by an account without the admin role does not count. The job reads the label's newest event and its author's role from the API, so a rerun of the job sees them.
-
-- The label approves the pull request, not a commit: later pushes pass too. The owner removes the label to withdraw it.
-- The label event starts no run unless the caller's `pull_request` types include `labeled` and `unlabeled`. Otherwise the owner reruns the failed job.
-- The job needs no permission beyond the `contents: read` and `pull-requests: read` the caller grants.
-
-This repository's `ci.yml` turns it on. A called workflow cannot be allowed to fail, so the job `tests-guard` of `ci.yml` runs `test/tests-guard/run.sh`. The script reads the step from `gates.yml` of the same commit. It runs the step on pull requests built in a scratch repository, with a stub for `gh`. It passes only when:
-
-- a clean change and a moved test file pass.
-- each deleted test file and test file renamed away from its test name or folder fails with its file, and each file renamed into a test file with `.only(`, new test file with `.only(`, and added `.only(` and `.skip(` fails with its file and line.
-- only an admin's label passes.
-
-`check` lists it in `needs`.
-
-## Em dash and emoji
-
-With `em-dash-emoji: true`, the job `text` fails when a tracked text file holds an em dash (U+2014) or an emoji, with an error on each file, line and column. The emoji ranges are the ones the title pattern above rejects: U+2300 to U+23FF, U+2600 to U+27BF, U+2B00 to U+2BFF, the variation selector U+FE0F and U+1F000 to U+1FBFF. Files with a NUL byte or invalid UTF-8 count as binary and are skipped, as are symbolic links, submodules and the files `em-dash-emoji-skip` names. The default skips every `CHANGELOG.md`: release-please writes its breaking-change heading with an emoji.
-
-This repository's `ci.yml` turns it on. The job `em-dash-emoji` of `ci.yml` runs `test/em-dash-emoji/run.sh`, which reads the step from `gates.yml` of the same commit and runs it on scratch repositories. It passes only when clean, untracked, binary and skipped files pass and each em dash and emoji fails with its file, line and column. `check` lists it in `needs`.
 
 ## TypeScript standard check
 
@@ -443,7 +425,7 @@ An owner or repository with the Actions policy `selected` and SHA pinning requir
 
 - `LandinHaus/workflows/.github/workflows/*@*` (one entry for every shared workflow; whether the wildcard matches a workflow path is not yet tested). Needed only by owners other than LandinHaus: a repository of the LandinHaus organization with the `selected` policy already allows workflows of its own owner (run 41813931310).
 - `LandinHaus/workflows/actions/*@*` for `actions/finish-release`, which every release template runs. Like the entry above, needed by owners other than LandinHaus.
-- the third-party actions used inside the shared workflows: `zizmorcore/zizmor-action@*`, `crate-ci/typos@*`, `amannn/action-semantic-pull-request@*`, `dependabot/fetch-metadata@*`, `pnpm/action-setup@*`, `googleapis/release-please-action@*`
+- the third-party actions used inside the shared workflows: `zizmorcore/zizmor-action@*`, `amannn/action-semantic-pull-request@*`, `dependabot/fetch-metadata@*`, `pnpm/action-setup@*`, `googleapis/release-please-action@*`
 - the third-party actions of the templates the repository uses: `re-actors/alls-green@*`, `ossf/scorecard-action@*`, and `dorny/paths-filter@*` where an area filter runs
 
 ## Checklist for a new public repository
@@ -458,7 +440,7 @@ An owner or repository with the Actions policy `selected` and SHA pinning requir
    - private vulnerability reporting on: `gh api -X PUT repos/<owner>/<repo>/private-vulnerability-reporting`, check with `gh api repos/<owner>/<repo>/private-vulnerability-reporting`
    - immutable releases on: `gh api -X PUT repos/<owner>/<repo>/immutable-releases`, check with `gh api repos/<owner>/<repo>/immutable-releases`
    - CodeQL default setup off: `gh api -X PATCH repos/<owner>/<repo>/code-scanning/default-setup -f state=not-configured`, check with `gh api repos/<owner>/<repo>/code-scanning/default-setup --jq .state`
-3. Copy the templates, except `pin-auto-merge.yml`, and `pages.yml` only into a repository with a site; set the release SHA (section Pins and versions). Add `_typos.toml` with `[default] locale = "en-us"` for US spelling.
+3. Copy the templates, except `pin-auto-merge.yml`, and `pages.yml` only into a repository with a site; set the release SHA (section Pins and versions).
 4. A repository that releases: create the environment `release` with deployment branch `main` only, set in it the variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY` of its owner's release GitHub App (the job of `release-please.yml`, which the release templates call, runs in it), and add `release-please-config.json` and `.release-please-manifest.json`. A repository with a site also sets the Pages source "GitHub Actions" (Settings, Pages) and limits the environment `github-pages` to the deployment branch `main` (Settings, Environments), and reads both back: `gh api repos/<owner>/<repo>/pages --jq .build_type` prints `workflow`, and `gh api repos/<owner>/<repo>/environments/github-pages/deployment-branch-policies --jq '[.branch_policies[].name]'` prints `["main"]`.
 5. Open the first pull request. Once `check` has reported, add the ruleset of the default branch in the repository's settings (Rules, Rulesets): restrict deletions, block force pushes, require linear history and signed commits, require a pull request with squash as the only merge method and conversation resolution, require the status check `check` (source GitHub Actions) and require code scanning results from CodeQL. Check with `gh api repos/<owner>/<repo>/rules/branches/main --jq '[.[] | {type, parameters}]'`: it lists `deletion`, `non_fast_forward`, `required_linear_history`, `required_signatures`, `pull_request` with `allowed_merge_methods` `["squash"]` and `required_review_thread_resolution` `true`, `required_status_checks` with the context `check` and `integration_id` `15368`, and `code_scanning` with the tool `CodeQL`. Then turn on "Allow auto-merge" (`gh api -X PATCH repos/<owner>/<repo> -F allow_auto_merge=true`, check with `gh api repos/<owner>/<repo> --jq .allow_auto_merge`) and copy `pin-auto-merge.yml`.
 
@@ -473,13 +455,12 @@ Each private repository writes this deviation down with its substitute gates:
 
 | Gate | Substitute |
 |---|---|
-| CodeQL for workflows | actionlint and zizmor |
+| CodeQL for workflows | zizmor |
 | CodeQL for Python | ruff with `select = ["ALL"]` and basedpyright `recommended` |
 | CodeQL for TypeScript | Oxlint with typed rules as errors and `tsc` strict |
 | CodeQL for PHP (not analyzed by CodeQL) | `php -l` and PHPStan |
 | Dependency review | Dependabot version updates and alerts, hash-pinned lockfiles |
 | Secret scanning | gitleaks over the full history |
-| Text | typos |
 
 ## What agents must not change
 
@@ -487,7 +468,7 @@ The agents' gh token on the owner's machine carries the `workflow` scope, so an 
 
 ## Product-side tools the gates assume
 
-The gates cover workflows, text, dependencies and titles. Each product repository runs its own build, test, lint and format jobs and lists them in `needs` of `check`:
+The gates cover workflows, dependencies and titles. Each product repository runs its own build, test, lint and format jobs and lists them in `needs` of `check`:
 
 - pnpm workspaces for JavaScript and TypeScript, without Turborepo; affected-only runs through pnpm's filter or `dorny/paths-filter`
 - Oxlint as the linter, with import rules for boundaries and cycles, plus knip

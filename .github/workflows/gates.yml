@@ -2,7 +2,8 @@ name: Gates
 
 # Reusable: the pull-request gates every repository runs. The caller grants `contents: read` and `pull-requests: read`
 # (a called workflow can only lower them) and lists this job in `needs` of its required `check`.
-# Steps that need a pull request skip on `push`, `merge_group` and `schedule`; their job still reports success there.
+# Jobs that need a pull request (dependency review, title, body) skip on `push`, `merge_group` and `schedule` and start
+# no runner there.
 on:
   workflow_call:
     inputs:
@@ -41,20 +42,6 @@ on:
         description: >-
           Regular expression (JavaScript) the whole subject of a pull request title matches, after the type and scope;
           empty checks no subject.
-      typos-config:
-        type: string
-        default: ''
-        description: Path to a typos config file; empty uses the file typos finds itself (_typos.toml and others).
-      em-dash-emoji:
-        type: boolean
-        default: false
-        description: Fail when a tracked text file holds an em dash (U+2014) or an emoji.
-      em-dash-emoji-skip:
-        type: string
-        default: '**/CHANGELOG.md'
-        description: >-
-          Git glob pathspecs, one per line, of tracked files the em-dash-emoji check skips. The default skips the
-          changelogs release-please writes, whose breaking-change heading carries an emoji.
       dependency-review:
         type: boolean
         default: true
@@ -109,18 +96,12 @@ on:
         description: >-
           Check that a pull request not opened by a bot has the template's required headings and, on a branch named
           <type>/<issue>-..., closes that issue.
-      tests-guard:
-        type: boolean
-        default: false
-        description: >-
-          Fail a pull request that deletes a JavaScript or TypeScript test file or adds .only( or .skip( to one. The
-          label tests-change-approved, added by an admin of the repository, passes it, and later pushes too.
 
 permissions: {}
 
 jobs:
-  # actionlint, zizmor and typos share one runner: each takes under 20 s. Every step runs when an earlier one failed.
-  static:
+  # zizmor on the workflows: the security audit of every workflow, with the online audits of pinned actions.
+  zizmor:
     if: ${{ !inputs.pr-title-only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -130,99 +111,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Pinned release binaries and SHA-256 checksums; bumped by hand (Dependabot updates only `uses:` pins).
-      - name: actionlint
-        env:
-          ACTIONLINT_VERSION: 1.7.12
-          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-          SHELLCHECK_VERSION: 0.11.0
-          SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
-          PYFLAKES_VERSION: 4.1.0
-          PYFLAKES_URL: https://files.pythonhosted.org/packages/fd/52/98c9a0e4718abe887121279457bc7140115df22d714b7183880eb61e359f/pyflakes-4.1.0-py2.py3-none-any.whl
-          PYFLAKES_SHA256: b2e05e6bac8e49b67be2a6ffa63422c60f7193fc72e8180255907b41ec997dc1
-        run: |
-          archive="$RUNNER_TEMP/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o "$archive"
-          printf '%s  %s\n' "$ACTIONLINT_SHA256" "$archive" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/actionlint" "$RUNNER_TEMP/pyflakes" "$RUNNER_TEMP/bin"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/actionlint" actionlint
-          sc="$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
-          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" -o "$sc"
-          printf '%s  %s\n' "$SHELLCHECK_SHA256" "$sc" | sha256sum -c -
-          tar -xJf "$sc" -C "$RUNNER_TEMP" "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
-          export PATH="$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}:$PATH"
-          shellcheck --version | grep -qx "version: ${SHELLCHECK_VERSION}"
-          whl="$RUNNER_TEMP/pyflakes-${PYFLAKES_VERSION}.whl"
-          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 "$PYFLAKES_URL" -o "$whl"
-          printf '%s  %s\n' "$PYFLAKES_SHA256" "$whl" | sha256sum -c -
-          python3 -m zipfile -e "$whl" "$RUNNER_TEMP/pyflakes"
-          printf '#!/bin/sh\nexec env PYTHONPATH="%s/pyflakes" python3 -m pyflakes "$@"\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/bin/pyflakes"
-          chmod 0755 "$RUNNER_TEMP/bin/pyflakes"
-          "$RUNNER_TEMP/bin/pyflakes" --version | grep -q "^${PYFLAKES_VERSION} "
-          "$RUNNER_TEMP/actionlint/actionlint" -color -shellcheck=shellcheck -pyflakes="$RUNNER_TEMP/bin/pyflakes"
       # zizmor asks for 7 days of Dependabot cooldown; the owner's rule is 3. A repository with its own
       # zizmor config keeps it and sets the 3 days there.
-      - if: ${{ !cancelled() }}
-        name: zizmor config
+      - name: zizmor config
         run: |
           for f in .github/zizmor.yml .github/zizmor.yaml zizmor.yml zizmor.yaml; do [ -e "$f" ] && exit 0; done
           printf 'rules:\n  dependabot-cooldown:\n    config:\n      days: 3\n' > .github/zizmor.yml
-      - if: ${{ !cancelled() }}
-        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           version: 1.33.1
           advanced-security: false
-      - if: ${{ !cancelled() }}
-        uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
-        with:
-          config: ${{ inputs.typos-config }}
-      # The same code points the pull request title pattern of this repository's ci.yml rejects. Files with a NUL byte
-      # or invalid UTF-8 count as binary and are skipped, as are links and submodules.
-      - if: ${{ !cancelled() && inputs.em-dash-emoji }}
-        name: Em dash and emoji
-        env:
-          SKIP: ${{ inputs.em-dash-emoji-skip }}
-        run: |
-          python3 -c 'import os, re, subprocess, sys
-          bad = re.compile("[\u2014\u2300-\u23ff\u2600-\u27bf\u2b00-\u2bff\ufe0f\U0001f000-\U0001fbff]")
-          skip = [":(exclude,glob)" + p.strip() for p in os.environ["SKIP"].split("\n") if p.strip()]
-          listed = subprocess.run(["git", "ls-files", "-z", "--", "."] + skip, check=True, stdout=subprocess.PIPE).stdout
-          # File names come from the repository: a workflow command escapes % and line breaks, a property also : and ,.
-          def data(s): return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-          def prop(s): return data(s).replace(":", "%3A").replace(",", "%2C")
-          sys.stdout.reconfigure(errors="replace")
-          found = 0
-          for path in listed.decode("utf-8", "surrogateescape").split("\0"):
-              if not path or os.path.islink(path) or not os.path.isfile(path):
-                  continue
-              with open(path, "rb") as f:
-                  raw = f.read()
-              if b"\0" in raw:
-                  continue
-              try:
-                  text = raw.decode("utf-8")
-              except UnicodeDecodeError:
-                  continue
-              for line, content in enumerate(text.split("\n"), 1):
-                  for match in bad.finditer(content):
-                      what = "em dash" if match.group() == "\u2014" else "emoji"
-                      print("::error file=%s,line=%d,col=%d,title=Em dash or emoji::%s:%d holds an %s (U+%04X)"
-                            % (prop(path), line, match.start() + 1, data(path), line, what, ord(match.group())))
-                      found += 1
-          if found:
-              print("::error title=Em dash or emoji::%d em dashes or emojis in tracked files, listed above. Use a colon, comma or parentheses for a dash, and words for an emoji." % found)
-              sys.exit(1)
-          print("No em dash and no emoji in tracked text files.")'
 
   dependency-review:
-    if: ${{ inputs.dependency-review && !inputs.pr-title-only }}
+    if: ${{ github.event_name == 'pull_request' && inputs.dependency-review && !inputs.pr-title-only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - if: ${{ github.event_name == 'pull_request' }}
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: ${{ inputs.fail-on-severity }}
           fail-on-scopes: runtime, development, unknown
@@ -230,13 +137,13 @@ jobs:
           allow-dependencies-licenses: ${{ inputs.license-allow-packages }}
 
   pr-title:
+    if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       pull-requests: read
     steps:
-      - if: ${{ github.event_name == 'pull_request' }}
-        uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
+      - uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
         env:
           GITHUB_TOKEN: ${{ github.token }}
         with:
@@ -373,15 +280,14 @@ jobs:
   # The headings are the four sections of the community pull request template (templates/community/). The body is
   # read from the API, so a rerun sees the current one.
   pr-body:
-    if: ${{ inputs.pr-body }}
+    if: ${{ github.event_name == 'pull_request' && inputs.pr-body && github.event.pull_request.user.type != 'Bot' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       pull-requests: read
     steps:
       # Bots (Dependabot, release-please, github-actions) open pull requests without the template.
-      - if: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot' }}
-        env:
+      - env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
@@ -412,104 +318,3 @@ jobs:
             fi
           fi
           exit "$failed"
-
-  # The tests guard of the CedarLoom watcher (plugins/cedarloom/watcher/watch.mts in CedarLoom/cedarloom) as a check, so
-  # it holds for every merge path, with renames detected. Test files are JavaScript or TypeScript files named *.test.*
-  # or *.spec.*, or under a test, tests or __tests__ folder. The label and the role of its author are read from the API,
-  # so a rerun sees the current ones.
-  tests-guard:
-    if: ${{ inputs.tests-guard && !inputs.pr-title-only }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      # The merge commit of the pull request with its parents: HEAD^1 is the base branch.
-      - if: ${{ github.event_name == 'pull_request' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - if: ${{ github.event_name == 'pull_request' }}
-        name: Tests guard
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          # File names come from the pull request: a workflow command escapes % and line breaks, a property also : and ,.
-          data() { local s=${1//%/%25}; s=${s//$'\r'/%0D}; printf '%s' "${s//$'\n'/%0A}"; }
-          prop() { local s; s=$(data "$1"); s=${s//:/%3A}; printf '%s' "${s//,/%2C}"; }
-          test_name='\.(test|spec)\.([^/]*\.)?([cm]?[jt]s|[jt]sx)$'
-          test_dir='/(tests?|__tests__)/.*\.([cm]?[jt]s|[jt]sx)$'
-          # How a path is a test file: n by its name, d by its folder, empty when it is none.
-          kinds() { local k=''; [[ "/$1" =~ $test_name ]] && k=n; [[ "/$1" =~ $test_dir ]] && k=${k}d; printf '%s' "$k"; }
-          files=$(mktemp)
-          hunks=$(mktemp)
-          found=0
-          # --find-renames pairs a moved test file with its new path. The move passes when the new path keeps the test
-          # name of the old one, or, for an old path without one, its test folder, so test runners still collect it.
-          # Each change is "<status>\0<path>\0", a rename "R<score>\0<old path>\0<new path>\0".
-          git diff --find-renames --name-status -z HEAD^1 HEAD > "$files"
-          while IFS= read -r -d '' status && IFS= read -r -d '' from; do
-            file=$from
-            if [[ $status == R* ]]; then IFS= read -r -d '' file; fi
-            was=$(kinds "$from")
-            if [[ $status == D ]]; then
-              [ -n "$was" ] || continue
-              echo "::error file=$(prop "$from"),title=Tests guard::$(data "$from") is a deleted test file"
-              found=1
-              continue
-            fi
-            is=$(kinds "$file")
-            if [ -n "$was" ] && [[ $is != *${was:0:1}* ]]; then
-              echo "::error file=$(prop "$file"),title=Tests guard::$(data "$from") is a test file renamed to $(data "$file"), which lost the name or folder that made it one"
-              found=1
-              continue
-            fi
-            [ -n "$is" ] || continue
-            if [ -n "$was" ]; then
-              # Both paths, so a moved test file shows only its changed lines.
-              git --literal-pathspecs diff -U0 --text --find-renames --no-color --no-ext-diff HEAD^1 HEAD -- "$from" "$file" > "$hunks"
-            else
-              # A file that was no test file: every line counts as added, so a rename cannot bring in .only( or .skip(.
-              git --literal-pathspecs diff -U0 --text --no-renames --no-color --no-ext-diff HEAD^1 HEAD -- "$file" > "$hunks"
-            fi
-            # Each added line of the hunks as "<line number><tab><only or skip>", once per .only( or .skip( on it.
-            while IFS=$'\t' read -r line how; do
-              echo "::error file=$(prop "$file"),line=$line,title=Tests guard::$(data "$file"):$line adds .$how("
-              found=1
-            done < <(awk '
-              /^@@ / { hunk = 1; split($3, to, ","); line = substr(to[1], 2) + 0; next }
-              !hunk { next }
-              /^\+/ {
-                rest = substr($0, 2)
-                while (match(rest, /\.(only|skip)\(/)) {
-                  print line "\t" substr(rest, RSTART + 1, RLENGTH - 2)
-                  rest = substr(rest, RSTART + RLENGTH)
-                }
-                line++
-              }' "$hunks")
-          done < "$files"
-          if [ "$found" -eq 0 ]; then
-            echo "No deleted test file and no added .only( or .skip(."
-            exit 0
-          fi
-          label=tests-change-approved
-          # The label's newest labeled or unlabeled event: labeled means it is on the pull request, added by its actor.
-          last=$(gh api --paginate "repos/$REPO/issues/$NUMBER/events" | jq -r --arg label "$label" '.[]
-            | select((.event == "labeled" or .event == "unlabeled") and .label.name == $label)
-            | "\(.id) \(.event) \(.actor.login // "")"' | sort -n | tail -n 1)
-          read -r _ event actor <<< "$last" || true
-          if [ "$event" = labeled ] && [ -n "$actor" ]; then
-            role=$(gh api "repos/$REPO/collaborators/$actor/permission" --jq .permission) || role=none
-            if [ "$role" = admin ]; then
-              echo "::notice title=Tests guard::$(data "$actor"), an admin of the repository, added the label $label: the change to the tests passes."
-              exit 0
-            fi
-            echo "::error title=Tests guard::$(data "$actor") added the label $label but is no admin of the repository."
-          fi
-          echo "::error title=Tests guard::The pull request deletes a test file or adds .only( or .skip(, listed above. Undo that, or an admin who approves it adds the label $label and reruns this job."
-          exit 1
