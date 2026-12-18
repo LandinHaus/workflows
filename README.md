@@ -7,7 +7,7 @@ Shared GitHub Actions workflows that give a repository its pull-request gates, C
 
 | Workflow | What it does | Caller grants |
 |---|---|---|
-| `gates.yml` | actionlint and zizmor on the workflows and typos on the text (one job, `static`), dependency review with a license allow-list, Conventional Commits pull request titles; optional axe, Lighthouse CI and broken-link gates on the built site; with `pr-body`, the pull request body; with `tests-guard`, deleted test files and added `.only(` or `.skip(`; with `em-dash-emoji`, em dashes and emojis in tracked text files | `contents: read`, `pull-requests: read` |
+| `gates.yml` | zizmor on the workflows, dependency review with a license allow-list, Conventional Commits pull request titles; optional axe, Lighthouse CI and broken-link gates on the built site; with `pr-body`, the pull request body | `contents: read`, `pull-requests: read` |
 | `codeql.yml` | CodeQL advanced setup for a JSON list of languages | `security-events: write`, `contents: read`, `actions: read` |
 | `release-please.yml` | release-please with the release GitHub App token: one release pull request, then the tag and the GitHub Release | `contents: write`, `pull-requests: write`, `issues: write` |
 | `release-pr.yml` | tells the caller whether a release pull request changes only versions and changelogs, so its heavy jobs can skip ([Release pull requests](docs/ci-conventions.md#release-pull-requests)) | `contents: read` |
@@ -37,7 +37,7 @@ Releases follow semantic versioning and are immutable. A removed or renamed inpu
 
 ## Dev container
 
-This repository ships a dev container under `.devcontainer/` with pinned versions of Node.js 24, `actionlint`, `zizmor`, `typos`, `shellcheck`, `jq`, `git` and `python3`. Podman runs it. Start it with the [devcontainer CLI](https://github.com/devcontainers/cli):
+This repository ships a dev container under `.devcontainer/` with pinned versions of Node.js 24, `zizmor`, `jq`, `git` and `python3`. Podman runs it. Start it with the [devcontainer CLI](https://github.com/devcontainers/cli):
 
 ```sh
 devcontainer up --workspace-folder . --docker-path podman --docker-compose-path podman-compose
@@ -46,12 +46,8 @@ devcontainer up --workspace-folder . --docker-path podman --docker-compose-path 
 Run the local checks inside the container (`zizmor` uses the 3-day Dependabot cooldown config that `gates.yml` writes; `--offline` skips the online audits CI runs):
 
 ```sh
-actionlint -color
-typos
 printf 'rules:\n  dependabot-cooldown:\n    config:\n      days: 3\n' > /tmp/zizmor.yml
 zizmor --offline --config /tmp/zizmor.yml .
-bash test/tests-guard/run.sh
-bash test/em-dash-emoji/run.sh
 bash test/finish-release/run.sh
 bash test/sync-template-pins/run.sh
 bash test/release-pr/run.sh
