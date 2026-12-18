@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.12.0](https://github.com/LandinHaus/workflows/compare/v0.11.2...v0.12.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* **gates:** four-section pull request template and pr-body headings ([#81](https://github.com/LandinHaus/workflows/issues/81))
+
+### Features
+
+* **gates:** four-section pull request template and pr-body headings ([#81](https://github.com/LandinHaus/workflows/issues/81)) ([8ad61ad](https://github.com/LandinHaus/workflows/commit/8ad61ad09755c60b1b6d4eab8e0349a2766825dc))
+* ship tsconfig-standard as the package @landinhaus/workflows ([#84](https://github.com/LandinHaus/workflows/issues/84)) ([d2f26b2](https://github.com/LandinHaus/workflows/commit/d2f26b2f512159c87c7199425122a6a4db6992c2))
+
 ## [0.11.2](https://github.com/LandinHaus/workflows/compare/v0.11.1...v0.11.2) (2026-12-17)
 
 
