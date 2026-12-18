@@ -1,8 +1,9 @@
 name: Pages
 
 # Copy to .github/workflows/pages.yml, set <release-sha> # <version> to the latest release and set the inputs. A pull
-# request builds the site; a run after the Release workflow and a manual run on main deploy the newest release at the
-# root and main under /next/. Needs the Pages source "GitHub Actions" and the github-pages environment limited to main
+# request builds the site; drop `pull_request` where ci.yml builds the same site, since that second build gates no
+# merge. A run after the Release workflow and a manual run on main deploy the newest release at the root and main
+# under /next/. Needs the Pages source "GitHub Actions" and the github-pages environment limited to main
 # (docs/ci-conventions.md, section Publishing to Pages).
 on:
   pull_request:
