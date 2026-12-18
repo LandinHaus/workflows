@@ -2,7 +2,8 @@ name: Release
 
 # Reusable: release-please keeps one release pull request open from the Conventional Commits on main (the caller's
 # release-please-config.json); merging it tags the version and creates the GitHub Release, unless
-# `skip-github-release` leaves both to the caller's own job. The outputs `released`, `tag` and `version` name the
+# `skip-github-release` leaves both to the caller's own job. `skip-github-pull-request` leaves the release pull request
+# as it is and only releases a merged one. The outputs `released`, `tag` and `version` name the
 # release this run created, for a later job of the caller. The caller grants `contents`, `pull-requests` and `issues`
 # write.
 #
@@ -21,6 +22,12 @@ on:
         type: boolean
         default: false
         description: Create no tag and no GitHub Release, only the release pull request; the caller's own job releases.
+      skip-github-pull-request:
+        type: boolean
+        default: false
+        description: >-
+          Open and update no release pull request, only create the release of a merged one; for a caller that refreshes
+          the release pull request on a schedule instead of on every push.
     outputs:
       released:
         description: true when this run created a release, else false; empty with skip-github-release.
@@ -78,6 +85,7 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token || github.token }}
           skip-github-release: ${{ inputs.skip-github-release }}
+          skip-github-pull-request: ${{ inputs.skip-github-pull-request }}
       # release-please names the root package's outputs `tag_name` and `version`, every other path's `<path>--tag_name`.
       - id: created
         if: ${{ steps.release.outputs.releases_created == 'true' }}

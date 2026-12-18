@@ -3,12 +3,17 @@ name: Release
 # Releases this repository (the template it is copied from is templates/release.yml). Runs only in
 # LandinHaus/workflows; its first release, v0.1.0, is published by hand on the 0.1.0 commit.
 # release-please keeps one release pull request open; merging it tags the version and creates the GitHub Release,
-# which finish-release names "workflows v<version>" with one flat list of notes.
+# which finish-release names "workflows v<version>" with one flat list of notes. A push to main only releases a merged
+# release pull request; the release pull request itself refreshes once a day and on a manual run, so a busy main does
+# not rewrite it after every merge.
 # release-please.yml runs it in the environment `release`; the release App named there opens the release pull request
 # so its checks run, and without RELEASE_APP_CLIENT_ID the owner approves those runs by hand.
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '7 6 * * *' # daily 06:07, the release pull request
+      timezone: Europe/Berlin
   workflow_dispatch:
 permissions: {}
 concurrency:
@@ -19,6 +24,8 @@ jobs:
     if: ${{ github.repository == 'LandinHaus/workflows' }}
     permissions: { contents: write, pull-requests: write, issues: write }
     uses: ./.github/workflows/release-please.yml # zizmor: ignore[self-repository] this repository releases with its own commit
+    with:
+      skip-github-pull-request: ${{ github.event_name == 'push' }}
     secrets:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
   # finish-release of the released commit, as the template's job runs it from a release. A job of its own, so a failed

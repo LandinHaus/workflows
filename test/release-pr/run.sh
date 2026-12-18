@@ -79,13 +79,13 @@ bump() {
   find . -name '*.bak' -delete
 }
 
-# expect <case> <light|full|fail> [allow]: commits the change made since base and runs the step on it.
+# expect <case> <light|full|fail> [allow] [derived]: commits the change made since base and runs the step on it.
 expect() {
-  local name=$1 want=$2 allow=${3:-} status=0 got
+  local name=$1 want=$2 allow=${3:-} derived=${4:-} status=0 got
   git_ add -A
   git_ commit -q -m change --allow-empty
   : > "$work/out"
-  BASE=$(git rev-parse main) HEAD=$(git rev-parse HEAD) ALLOW=$allow GITHUB_OUTPUT=$work/out \
+  BASE=$(git rev-parse main) HEAD=$(git rev-parse HEAD) ALLOW=$allow DERIVED=$derived GITHUB_OUTPUT=$work/out \
     bash "$work/check.sh" > "$work/log" 2>&1 || status=$?
   if [ "$status" != 0 ]; then got=fail; elif grep -qx 'light=true' "$work/out"; then got=light; else got=full; fi
   if [ "$got" = "$want" ]; then echo "ok: $name $(grep -ohE '(full CI|light): .*|::error.*' "$work/log" | head -n 1)"; else echo "FAIL: $name: $got, expected $want"; sed 's/^/  /' "$work/log"; failed=1; fi
@@ -126,6 +126,30 @@ expect 'a file outside the allowlist' full
 
 base; bump; echo 'docs: 2.0.0' > hosts.txt
 expect 'a version line in a file of allow' light 'hosts.txt'
+
+base; bump; echo 'docs: 7' > hosts.txt
+expect 'any edit to a derived file' light '' 'hosts.txt'
+
+base; bump; echo 'docs: 7' > hosts.txt; echo 'export const a = 2;' > src/app.ts
+expect 'a derived file beside a source file' full '' 'hosts.txt'
+
+base; bump; echo 'docs: 7' > hosts.txt
+expect 'a derived file the caller does not name' full '' 'src/app.ts'
+
+base; bump; echo 'docs: 7' > hosts.txt; chmod +x hosts.txt
+expect 'a derived file with a mode change' full '' 'hosts.txt'
+
+base; bump; echo 'docs: 7' > derived.txt
+expect 'a new derived file' full '' 'derived.txt'
+
+base; bump; echo 'docs: 7' > hosts.txt
+expect 'a derived entry with spaces around it' light '' '  hosts.txt  '
+
+base; bump; echo 'docs: 7' > hosts.txt
+expect 'a derived entry that is a glob' full '' '*.txt'
+
+base; bump; echo 'export const a = 2;' > src/app.ts
+expect 'a derived entry that is a folder' full '' 'src'
 
 base; bump; printf 'x\n' > ' CHANGELOG.md'
 expect 'a name with a space' full '*.md'

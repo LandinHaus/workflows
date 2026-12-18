@@ -119,6 +119,7 @@ jobs:
 |---|---|---|
 | `app-client-id` | empty | client ID of the owner's release GitHub App; empty reads the variable `RELEASE_APP_CLIENT_ID` in the job, which runs in the environment `release`. Without either the job writes a warning and opens the release pull request with `GITHUB_TOKEN`, and the owner approves its runs |
 | `skip-github-release` | `false` | `true` passes `skip-github-release` to release-please, which then only keeps the release pull request open and creates no tag and no GitHub Release; the caller's own job creates them (below) |
+| `skip-github-pull-request` | `false` | `true` passes `skip-github-pull-request` to release-please, which then only creates the release of a merged release pull request and leaves the release pull request as it is; for a repository that refreshes it on a schedule (below) |
 
 Outputs, set when the run created a release. On a run without one, `released` is `false` and `tag` and `version` are empty; with `skip-github-release: true` all three are empty, since release-please then creates nothing. Test `released == 'true'`:
 
@@ -159,6 +160,26 @@ jobs:
 ```
 
 `templates/release.yml` and `templates/release-npm.yml` call `release-please.yml` as above.
+
+A repository that merges several times a day refreshes its release pull request once a day and on a manual run instead of after every push (the handbook's decision 0020). Its push run only releases a merged release pull request; the scheduled and manual runs also refresh the release pull request, and release a merged one a failed push run left. Before merging the release pull request, the owner runs the workflow by hand and waits for the pull request's checks, so the release lists every change on `main`. This repository's `release.yml` does so:
+
+```yaml
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '7 6 * * *'
+      timezone: Europe/Berlin
+  workflow_dispatch:
+jobs:
+  release-please:
+    permissions: { contents: write, pull-requests: write, issues: write }
+    uses: LandinHaus/workflows/.github/workflows/release-please.yml@<release-sha> # <version>
+    with:
+      skip-github-pull-request: ${{ github.event_name == 'push' }}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+```
 
 `actions/finish-release`, a composite action, gives a release created by release-please the name and notes of the release standard (https://github.com/LandinHaus/handbook/blob/main/docs/decisions/0020-release-process.md): it names the GitHub Release `<repository> v<version>` and rewrites its notes as one flat list, breaking changes first and marked `**Breaking:**`, each entry with the link to its pull request and without headings or commit links. The note of a `BREAKING CHANGE:` footer, which release-please writes without a link, gets the pull request of the commit whose footer it is (read from the tag's 100 newest commits) and replaces that pull request's other entry. `CHANGELOG.md` and the release pull request keep release-please's format. It runs in a job of its own after the job that created the release, so a failed rename reruns alone and holds back no publish job; a rerun leaves flat notes as they are. Immutable releases still accept a new title and notes (https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases). The templates run it; a caller of `release-please.yml` adds the same job:
 
@@ -296,7 +317,7 @@ Its `typecheck` script runs `tsconfig-standard` before `tsc`. The package holds 
 
 ## Release pull requests
 
-`release-pr.yml` gives a release pull request of release-please a light CI run when it changes nothing but versions and changelogs. Its output `light` is `true` only then; on every other pull request, event and doubt it is empty, and the caller runs full CI.
+`release-pr.yml` gives a release pull request of release-please a light CI run when it changes nothing but versions, changelogs and the caller's derived files. Its output `light` is `true` only then; on every other pull request, event and doubt it is empty, and the caller runs full CI.
 
 The job runs only when the event is `pull_request`, the head branch is in the same repository and starts with `release-please--branches--`, and both the pull request's author and the account whose push or edit started the run (`github.actor`) are the release App (input `bot`, default `cedarloom-release[bot]`). On every other pull request it is skipped without a runner. A person who pushes onto the release branch gets full CI.
 
@@ -304,10 +325,10 @@ It then reads, from the merge base, `release-please-config.json` and `.release-p
 
 - every changed file has a plain name: letters, digits and `._/@+-`;
 - the manifest at the head raises at least one package's version, each a plain `X.Y.Z` (a prerelease runs full CI);
-- every changed file is on the allowlist: the manifest, each package's changelog (`changelog-path`, default `CHANGELOG.md`, none with `skip-changelog`), the files of its `release-type` (node: `package.json`, `package-lock.json`, `npm-shrinkwrap.json`; python: `pyproject.toml`, `setup.py`, `setup.cfg`; simple: `version.txt`), its `extra-files` (as globs where `glob` is `true`, from the repository root where the path starts with `/`) and the input `allow`;
+- every changed file is on the allowlist: the manifest, each package's changelog (`changelog-path`, default `CHANGELOG.md`, none with `skip-changelog`), the files of its `release-type` (node: `package.json`, `package-lock.json`, `npm-shrinkwrap.json`; python: `pyproject.toml`, `setup.py`, `setup.cfg`; simple: `version.txt`), its `extra-files` (as globs where `glob` is `true`, from the repository root where the path starts with `/`) and the inputs `allow` and `derived`;
 - every changed file stays a regular file with mode `100644`; only a changelog may be new;
 - a changelog only gains lines;
-- in every other file, each removed line with the old version replaced by the new one (only where no digit or dot touches it) equals its added line. A dependency moved to another version, a new script, a reformatted file or any other edit runs full CI. A dependency pinned at the package's own old version moves with it and stays light.
+- in every other file but a `derived` one, each removed line with the old version replaced by the new one (only where no digit or dot touches it) equals its added line. A dependency moved to another version, a new script, a reformatted file or any other edit runs full CI. A dependency pinned at the package's own old version moves with it and stays light.
 
 When the release App started the run, the job fails, and with it the caller's `check`, when a new version does not increase or its changelog has no `## [<version>]` heading. A configuration it cannot read runs full CI instead.
 
@@ -315,6 +336,7 @@ When the release App started the run, the job fails, and with it the caller's `c
 |---|---|---|
 | `bot` | `cedarloom-release[bot]` | login of the App that opens and updates the release pull request |
 | `allow` | empty | more files a light release pull request may change, git glob pathspecs, one per line; each still passes the version-line rule |
+| `derived` | empty | files the caller's release workflow derives and writes onto the release branch, repository paths, one per line; a light run accepts any edit in place to them, so the caller checks each in a job that is not gated on `light`. Each path is exact, without a leading `/` or `./`, and names a data file: a file that CI runs or builds could carry any content |
 
 The caller grants `contents: read`. Each workflow with heavy jobs calls it once and gates those jobs; a job skipped by `if` reports success, while a workflow skipped by a filter leaves its checks pending (https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks#handling-skipped-but-required-checks):
 
@@ -338,7 +360,7 @@ The caller grants `contents: read`. Each workflow with heavy jobs calls it once 
           allowed-skips: ${{ needs.release-pr.outputs.light == 'true' && 'release-pr, site' || 'release-pr' }}
 ```
 
-- Only release-please writes to the release branch. Another commit, such as a derived file, is outside the allowlist and runs full CI on every rewrite. A repository derives such a file on `main` or in the release run.
+- Only the release App writes to the release branch. A file it derives there, beside release-please's commit, is named in `derived`; any other commit runs full CI on every rewrite.
 - Gate only jobs that a version change cannot break: tests, builds, end-to-end and site builds. Keep the gates, CodeQL, dependency review, the title check, every check of generated files and the Windows jobs (which run on the release pull request, see the handbook's decision 0018) on the light path.
 - Never gate a caller job whose inner job names are required checks, such as `gates`: its skipped run reports under the caller job's name only.
 - Never gate CodeQL. A ruleset's code scanning rule blocks a pull request whose head has no CodeQL analysis, a light release pull request included.
