@@ -301,13 +301,14 @@ The job runs only when the event is `pull_request`, the head branch is in the sa
 
 It then reads, from the merge base, `release-please-config.json` and `.release-please-manifest.json`, and `light` is `true` only when:
 
-- the manifest at the head raises at least one package's version;
-- every changed file is on the allowlist: the manifest, each package's changelog (`changelog-path`, default `CHANGELOG.md`), the files of its `release-type` (node: `package.json`, `package-lock.json`, `npm-shrinkwrap.json`; python: `pyproject.toml`, `setup.py`, `setup.cfg`; simple: `version.txt`), its `extra-files` (as globs where `glob` is `true`) and the input `allow`;
+- every changed file has a plain name: letters, digits and `._/@+-`;
+- the manifest at the head raises at least one package's version, each a plain `X.Y.Z` (a prerelease runs full CI);
+- every changed file is on the allowlist: the manifest, each package's changelog (`changelog-path`, default `CHANGELOG.md`, none with `skip-changelog`), the files of its `release-type` (node: `package.json`, `package-lock.json`, `npm-shrinkwrap.json`; python: `pyproject.toml`, `setup.py`, `setup.cfg`; simple: `version.txt`), its `extra-files` (as globs where `glob` is `true`, from the repository root where the path starts with `/`) and the input `allow`;
 - every changed file stays a regular file with mode `100644`; only a changelog may be new;
 - a changelog only gains lines;
-- in every other file, each removed line with the old version replaced by the new one (only where no digit or dot touches it) equals its added line. A dependency bump, a new script, a reformatted file or any other edit runs full CI.
+- in every other file, each removed line with the old version replaced by the new one (only where no digit or dot touches it) equals its added line. A dependency moved to another version, a new script, a reformatted file or any other edit runs full CI. A dependency pinned at the package's own old version moves with it and stays light.
 
-On a release pull request the job fails, and with it the caller's `check`, when a new version does not increase or its changelog has no `## [<version>]` heading.
+When the release App started the run, the job fails, and with it the caller's `check`, when a new version does not increase or its changelog has no `## [<version>]` heading. A configuration it cannot read runs full CI instead.
 
 | Input | Default | Meaning |
 |---|---|---|
@@ -336,7 +337,7 @@ The caller grants `contents: read`. Each workflow with heavy jobs calls it once 
           allowed-skips: ${{ needs.release-pr.outputs.light == 'true' && 'release-pr, site' || 'release-pr' }}
 ```
 
-- Gate only jobs that a version change cannot break: tests, builds, end-to-end and site builds. Keep the gates, dependency review, the title check and every check of generated files on the light path.
+- Gate only jobs that a version change cannot break: tests, builds, end-to-end and site builds. Keep the gates, dependency review, the title check, every check of generated files and the Windows jobs (which run on the release pull request, see the handbook's decision 0018) on the light path.
 - Never gate a caller job whose inner job names are required checks, such as `gates`: its skipped run reports under the caller job's name only.
 - The CodeQL job may be gated the same way. Whether a ruleset's code scanning rule accepts a release pull request without an analysis is checked on the first light release pull request of each repository.
 - A light release pull request that a ruleset still blocks gets full CI from a push by a person onto its branch.

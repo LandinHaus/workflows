@@ -25,17 +25,19 @@ grep -q 'light=true' "$work/check.sh" || { echo "the step Release pull request c
 failed=0
 
 # The job runs only for the release App on its own branch: each condition has to stay in the job-level if.
+job_if=$(awk '/^    if: >-$/ { on = 1; next } on && /^    [a-z-]+:/ { exit } on' "$workflow")
 for condition in "github.event_name == 'pull_request'" \
   'github.event.pull_request.head.repo.full_name == github.repository' \
   "startsWith(github.head_ref, 'release-please--branches--')" \
   'github.event.pull_request.user.login == inputs.bot' \
   'github.actor == inputs.bot'; do
-  grep -qF "$condition" "$workflow" || { echo "FAIL: the job-level if lacks: $condition"; failed=1; }
+  grep -qF "$condition" <<< "$job_if" || { echo "FAIL: the job-level if lacks: $condition"; failed=1; }
 done
 
 git_() { git -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
 
 # A released repository at 1.0.0: a root node package with a plugin manifest by glob, a README by path and a source file.
+# base [command]: the command runs in the repository before the base commit.
 base() {
   rm -rf "$work/repo"
   mkdir -p "$work/repo/plugins/a" "$work/repo/src"
@@ -62,6 +64,7 @@ EOF
   printf '# Changelog\n\n## [1.0.0](https://example.invalid/compare/v0.9.0...v1.0.0) (2026-12-01)\n\n* first\n' > CHANGELOG.md
   echo 'export const a = 1;' > src/app.ts
   echo 'docs: 1.0.0' > hosts.txt
+  eval "${1:-:}"
   git_ add -A
   git_ commit -q -m base
   git_ checkout -q -b release-please--branches--main
@@ -123,6 +126,33 @@ expect 'a file outside the allowlist' full
 
 base; bump; echo 'docs: 2.0.0' > hosts.txt
 expect 'a version line in a file of allow' light 'hosts.txt'
+
+base; bump; printf 'x\n' > ' CHANGELOG.md'
+expect 'a name with a space' full '*.md'
+
+base "printf 'see 1.0.0\\n' > ':README.md'"; bump; printf 'anything\n' > ':README.md'
+expect 'an edit to a name with a colon' full '*.md'
+
+base "jq '.packages[\".\"][\"extra-files\"] = \"README.md\"' release-please-config.json > c.json && mv c.json release-please-config.json"
+bump
+expect 'a configuration of an unexpected shape' full
+
+base; bump; sed -i.bak 's/"2.0.0"/"2.0.0-rc.1"/' .release-please-manifest.json; rm .release-please-manifest.json.bak
+expect 'a prerelease version' full
+
+base "jq '.packages[\".\"][\"skip-changelog\"] = true' release-please-config.json > c.json && mv c.json release-please-config.json"
+bump; git_ checkout -q main -- CHANGELOG.md
+expect 'a package with skip-changelog' light
+
+base "jq '.[\"skip-changelog\"] = true | .packages[\".\"][\"skip-changelog\"] = false' release-please-config.json > c.json && mv c.json release-please-config.json"
+bump
+expect 'a package skip-changelog false under a root true' light
+
+base; bump; printf 'anything\n' > -eCHANGELOG.md
+expect 'a new file whose name starts with a hyphen' full '*.md'
+
+base 'rm CHANGELOG.md'; bump; chmod +x CHANGELOG.md
+expect 'a new executable changelog' full
 
 base; echo 'export const a = 2;' > src/app.ts
 expect 'no version change' full
