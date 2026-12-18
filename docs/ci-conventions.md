@@ -161,7 +161,7 @@ jobs:
 
 `templates/release.yml` and `templates/release-npm.yml` call `release-please.yml` as above.
 
-A repository that merges several times a day refreshes its release pull request once a day and on a manual run instead of after every push (the handbook's decision 0020). Its push run only releases a merged release pull request; the scheduled and manual runs also refresh the release pull request, and release a merged one a failed push run left. This repository's `release.yml` does so:
+A repository that merges several times a day refreshes its release pull request once a day and on a manual run instead of after every push (the handbook's decision 0020). Its push run only releases a merged release pull request; the scheduled and manual runs also refresh the release pull request, and release a merged one a failed push run left. Before merging the release pull request, the owner runs the workflow by hand and waits for the pull request's checks, so the release lists every change on `main`. This repository's `release.yml` does so:
 
 ```yaml
 on:
@@ -317,7 +317,7 @@ Its `typecheck` script runs `tsconfig-standard` before `tsc`. The package holds 
 
 ## Release pull requests
 
-`release-pr.yml` gives a release pull request of release-please a light CI run when it changes nothing but versions and changelogs. Its output `light` is `true` only then; on every other pull request, event and doubt it is empty, and the caller runs full CI.
+`release-pr.yml` gives a release pull request of release-please a light CI run when it changes nothing but versions, changelogs and the caller's derived files. Its output `light` is `true` only then; on every other pull request, event and doubt it is empty, and the caller runs full CI.
 
 The job runs only when the event is `pull_request`, the head branch is in the same repository and starts with `release-please--branches--`, and both the pull request's author and the account whose push or edit started the run (`github.actor`) are the release App (input `bot`, default `cedarloom-release[bot]`). On every other pull request it is skipped without a runner. A person who pushes onto the release branch gets full CI.
 
@@ -325,10 +325,10 @@ It then reads, from the merge base, `release-please-config.json` and `.release-p
 
 - every changed file has a plain name: letters, digits and `._/@+-`;
 - the manifest at the head raises at least one package's version, each a plain `X.Y.Z` (a prerelease runs full CI);
-- every changed file is on the allowlist: the manifest, each package's changelog (`changelog-path`, default `CHANGELOG.md`, none with `skip-changelog`), the files of its `release-type` (node: `package.json`, `package-lock.json`, `npm-shrinkwrap.json`; python: `pyproject.toml`, `setup.py`, `setup.cfg`; simple: `version.txt`), its `extra-files` (as globs where `glob` is `true`, from the repository root where the path starts with `/`) and the input `allow`;
+- every changed file is on the allowlist: the manifest, each package's changelog (`changelog-path`, default `CHANGELOG.md`, none with `skip-changelog`), the files of its `release-type` (node: `package.json`, `package-lock.json`, `npm-shrinkwrap.json`; python: `pyproject.toml`, `setup.py`, `setup.cfg`; simple: `version.txt`), its `extra-files` (as globs where `glob` is `true`, from the repository root where the path starts with `/`) and the inputs `allow` and `derived`;
 - every changed file stays a regular file with mode `100644`; only a changelog may be new;
 - a changelog only gains lines;
-- in every other file, each removed line with the old version replaced by the new one (only where no digit or dot touches it) equals its added line. A dependency moved to another version, a new script, a reformatted file or any other edit runs full CI. A dependency pinned at the package's own old version moves with it and stays light.
+- in every other file but a `derived` one, each removed line with the old version replaced by the new one (only where no digit or dot touches it) equals its added line. A dependency moved to another version, a new script, a reformatted file or any other edit runs full CI. A dependency pinned at the package's own old version moves with it and stays light.
 
 When the release App started the run, the job fails, and with it the caller's `check`, when a new version does not increase or its changelog has no `## [<version>]` heading. A configuration it cannot read runs full CI instead.
 
@@ -336,7 +336,7 @@ When the release App started the run, the job fails, and with it the caller's `c
 |---|---|---|
 | `bot` | `cedarloom-release[bot]` | login of the App that opens and updates the release pull request |
 | `allow` | empty | more files a light release pull request may change, git glob pathspecs, one per line; each still passes the version-line rule |
-| `derived` | empty | files the caller's release workflow derives and writes onto the release branch, repository paths, one per line; a light run accepts any edit in place to them, so the caller checks each in a job that is not gated on `light` |
+| `derived` | empty | files the caller's release workflow derives and writes onto the release branch, repository paths, one per line; a light run accepts any edit in place to them, so the caller checks each in a job that is not gated on `light`. Each path is exact, without a leading `/` or `./`, and names a data file: a file that CI runs or builds could carry any content |
 
 The caller grants `contents: read`. Each workflow with heavy jobs calls it once and gates those jobs; a job skipped by `if` reports success, while a workflow skipped by a filter leaves its checks pending (https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks#handling-skipped-but-required-checks):
 

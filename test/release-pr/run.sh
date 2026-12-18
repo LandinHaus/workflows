@@ -142,6 +142,15 @@ expect 'a derived file with a mode change' full '' 'hosts.txt'
 base; bump; echo 'docs: 7' > derived.txt
 expect 'a new derived file' full '' 'derived.txt'
 
+base; bump; echo 'docs: 7' > hosts.txt
+expect 'a derived entry with spaces around it' light '' '  hosts.txt  '
+
+base; bump; echo 'docs: 7' > hosts.txt
+expect 'a derived entry that is a glob' full '' '*.txt'
+
+base; bump; echo 'export const a = 2;' > src/app.ts
+expect 'a derived entry that is a folder' full '' 'src'
+
 base; bump; printf 'x\n' > ' CHANGELOG.md'
 expect 'a name with a space' full '*.md'
 
