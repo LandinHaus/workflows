@@ -111,8 +111,11 @@ jobs:
           }
           if [ "$USE_PNPM" = true ]; then
             filters=()
-            # Every package pnpm publish -r would take: not private, not the workspace root.
-            names=$(pnpm ls -r --depth -1 --json | jq -r --arg root "$PWD" '.[] | select(.private != true and .path != $root) | .name')
+            # Every package pnpm publish -r would take: not private, and not the root of a workspace (a repository
+            # without pnpm-workspace.yaml publishes its root).
+            root=
+            if [ -f pnpm-workspace.yaml ]; then root=$PWD; fi
+            names=$(pnpm ls -r --depth -1 --json | jq -r --arg root "$root" '.[] | select(.private != true and .path != $root) | .name')
             for name in $names; do
               state=$(on_npm "$name")
               if [ "$state" = yes ]; then filters+=(--filter "$name"); else not_yet "$name"; fi

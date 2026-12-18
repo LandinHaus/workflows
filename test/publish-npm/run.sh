@@ -85,8 +85,9 @@ repo broken-pkg 1.0.0
 if run publish.sh false; then echo "FAIL: npm, E500: the step passed"; failed=1; fi
 expect 'npm, E500' ''
 
-# pnpm: only the packages on npm are published; private ones, the root and those not on npm yet are left out
+# pnpm: only the packages on npm are published; private ones, the workspace root and those not on npm yet are left out
 repo root 1.0.0
+touch "$work/repo/pnpm-workspace.yaml"
 cat > "$work/pnpm-ls.json" <<EOF
 [
   { "name": "root", "version": "1.0.0", "path": "$work/repo", "private": false },
@@ -105,6 +106,13 @@ grep -q '::warning::@demo/new is not on npm yet' "$work/out" || { echo "FAIL: pn
 : > "$work/registry"
 run publish.sh true || { echo "FAIL: pnpm, none on npm: the step failed"; cat "$work/out"; failed=1; }
 expect 'pnpm, none on npm' ''
+
+# pnpm without a workspace: the root package is the one package and publishes
+repo single 1.0.0
+echo "[{ \"name\": \"single\", \"version\": \"1.0.0\", \"path\": \"$work/repo\", \"private\": false }]" > "$work/pnpm-ls.json"
+echo single > "$work/registry"
+run publish.sh true || { echo "FAIL: pnpm, single package: the step failed"; cat "$work/out"; failed=1; }
+expect 'pnpm, single package' 'pnpm --filter single publish -r --provenance --access public --no-git-checks --ignore-scripts'
 
 # Install: npm ci only with a lockfile, pnpm with pnpm-lock.yaml
 repo @demo/pkg 1.0.0
