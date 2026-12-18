@@ -3,8 +3,8 @@ name: Release pull request
 # Reusable: tells a caller whether the pull request is a light release pull request: opened and last changed by the
 # release App on release-please's branch, and changing nothing but versions, changelogs and the caller's derived files.
 # The caller skips its heavy jobs by `if: ${{ !cancelled() && needs.release-pr.outputs.light != 'true' }}`; every other
-# pull request, a failed check and every other event leave `light` empty and run full CI. On a release pull request the job also fails when a
-# version does not increase or its changelog lacks the heading. The caller grants `contents: read`.
+# pull request, a failed check and every other event leave `light` empty and run full CI. On a release pull request the
+# job also fails when a version does not increase or its changelog lacks the heading. The caller grants `contents: read`.
 on:
   workflow_call:
     inputs:
