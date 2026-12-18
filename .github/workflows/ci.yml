@@ -244,9 +244,23 @@ jobs:
       - name: tsconfig-standard passes the standard and fails each departure
         run: bash test/tsconfig-standard/run.sh
 
+  # The check of release-pr.yml on release pull requests built in a scratch repository: versions and changelogs alone are
+  # light, every other change runs full CI, and a version that does not increase fails.
+  release-pr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: release-pr.yml is light only for versions and changelogs
+        run: bash test/release-pr/run.sh
+
   check:
     if: always()
-    needs: [gates, templates, site-broken, tests-guard, em-dash-emoji, finish-release, sync-template-pins, tsconfig-standard]
+    needs: [gates, templates, site-broken, tests-guard, em-dash-emoji, finish-release, sync-template-pins, tsconfig-standard, release-pr]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
