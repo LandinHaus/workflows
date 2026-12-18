@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.1](https://github.com/LandinHaus/workflows/compare/v0.13.0...v0.13.1) (2026-12-18)
+
+
+### Documentation
+
+* **templates:** ask for before and after screenshots of a UI change in the summary ([#87](https://github.com/LandinHaus/workflows/issues/87)) ([c3f7c65](https://github.com/LandinHaus/workflows/commit/c3f7c655d5c044f1018cf503811b80c26f4cc87f))
+
 ## [0.13.0](https://github.com/LandinHaus/workflows/compare/v0.12.0...v0.13.0) (2026-12-18)
 
 
