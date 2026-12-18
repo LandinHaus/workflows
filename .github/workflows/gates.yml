@@ -377,8 +377,8 @@ jobs:
             exit 1
           fi
 
-  # The headings are the ones the community pull request template (templates/community/) and the pull request
-  # bodies CedarLoom agents write have in common. The body is read from the API, so a rerun sees the current one.
+  # The headings are the four sections of the community pull request template (templates/community/). The body is
+  # read from the API, so a rerun sees the current one.
   pr-body:
     if: ${{ inputs.pr-body }}
     runs-on: ubuntu-latest
@@ -397,7 +397,7 @@ jobs:
           set -eu
           body=$(gh api "repos/$REPO/pulls/$NUMBER" --jq '.body // ""' | tr -d '\r')
           missing=''
-          for heading in 'What changed' 'Why' 'Linked issue' 'Risk and revert'; do
+          for heading in 'Summary' 'Linked issue' 'Done when' 'Risk'; do
             grep -Eq "^##[[:space:]]+${heading}[[:space:]]*\$" <<< "$body" || missing="$missing, ## $heading"
           done
           failed=0
