@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.3](https://github.com/LandinHaus/workflows/compare/v0.13.2...v0.13.3) (2026-12-18)
+
+
+### Documentation
+
+* **release-pr:** never gate CodeQL on a light release pull request ([#91](https://github.com/LandinHaus/workflows/issues/91)) ([9080aab](https://github.com/LandinHaus/workflows/commit/9080aab3429e707eb1e646667a981a778337f5b1))
+
 ## [0.13.2](https://github.com/LandinHaus/workflows/compare/v0.13.1...v0.13.2) (2026-12-18)
 
 
