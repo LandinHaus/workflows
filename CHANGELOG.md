@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/LandinHaus/workflows/compare/v0.13.3...v0.14.0) (2026-12-18)
+
+
+### Features
+
+* **publish-npm:** skip packages that are not on npm yet, install without a lockfile ([#93](https://github.com/LandinHaus/workflows/issues/93)) ([63955da](https://github.com/LandinHaus/workflows/commit/63955da8212c260c7269c378fa945fa40b215139))
+
 ## [0.13.3](https://github.com/LandinHaus/workflows/compare/v0.13.2...v0.13.3) (2026-12-18)
 
 
