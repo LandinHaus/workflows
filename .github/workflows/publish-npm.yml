@@ -16,7 +16,9 @@ name: Publish npm
 # anything a package needs before it is packed belongs in the build command. Prerelease versions are not supported (npm
 # refuses them without a dist-tag). npm records the commit of the run that publishes as the provenance source, so the
 # caller calls this workflow in the run that created the release.
-# A package must exist on npm before its trusted publisher can be set, see docs/ci-conventions.md.
+# A package must exist on npm before its trusted publisher can be set, so the job skips, with a warning, every package
+# that is not on npm yet; the owner publishes its first version by hand, see docs/ci-conventions.md. A repository
+# without a lockfile installs nothing.
 on:
   workflow_call:
     inputs:
@@ -74,7 +76,13 @@ jobs:
         env:
           USE_PNPM: ${{ hashFiles('pnpm-lock.yaml') != '' }}
         run: |
-          if [ "$USE_PNPM" = true ]; then pnpm install --frozen-lockfile --ignore-scripts; else npm ci --ignore-scripts; fi
+          if [ "$USE_PNPM" = true ]; then
+            pnpm install --frozen-lockfile --ignore-scripts
+          elif [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
+            npm ci --ignore-scripts
+          else
+            echo "No lockfile: nothing to install"
+          fi
       - name: Build
         if: ${{ inputs.build-command != '' }}
         env:
@@ -85,19 +93,50 @@ jobs:
           USE_PNPM: ${{ hashFiles('pnpm-lock.yaml') != '' }}
         run: |
           set -eu
+          # on_npm <spec>: prints yes when npm has the package or version, no when npm answers E404, fails on any other error.
+          on_npm() {
+            if npm view "$1" version >"$RUNNER_TEMP/npm-view.out" 2>"$RUNNER_TEMP/npm-view.err"; then
+              if [ -s "$RUNNER_TEMP/npm-view.out" ]; then echo yes; else echo no; fi
+            elif grep -q 'code E404' "$RUNNER_TEMP/npm-view.err"; then
+              echo no
+            else
+              cat "$RUNNER_TEMP/npm-view.err" >&2
+              return 1
+            fi
+          }
+          # A package that is not on npm yet has no trusted publisher, so publishing it would fail: the owner publishes its
+          # first version by hand.
+          not_yet() {
+            echo "::warning::$1 is not on npm yet, so it is not published. Publish its first version by hand and set its trusted publisher (docs/ci-conventions.md in LandinHaus/workflows, Publishing to npm)."
+          }
           if [ "$USE_PNPM" = true ]; then
-            pnpm publish -r --provenance --access public --no-git-checks --ignore-scripts
+            filters=()
+            # Every package pnpm publish -r would take: not private, and not the root of a workspace (a repository
+            # without pnpm-workspace.yaml publishes its root).
+            root=
+            if [ -f pnpm-workspace.yaml ]; then root=$PWD; fi
+            names=$(pnpm ls -r --depth -1 --json | jq -r --arg root "$root" '.[] | select(.private != true and .path != $root) | .name')
+            for name in $names; do
+              state=$(on_npm "$name")
+              if [ "$state" = yes ]; then filters+=(--filter "$name"); else not_yet "$name"; fi
+            done
+            if [ "${#filters[@]}" -eq 0 ]; then
+              echo "No package of this repository is on npm yet: nothing published"
+              exit 0
+            fi
+            pnpm "${filters[@]}" publish -r --provenance --access public --no-git-checks --ignore-scripts
             exit 0
           fi
-          spec=$(node -p "const p = require('./package.json'); p.name + '@' + p.version")
-          rc=0
-          found=$(npm view "$spec" version 2>"$RUNNER_TEMP/npm-view.err") || rc=$?
-          if [ "$rc" -ne 0 ] && ! grep -q 'code E404' "$RUNNER_TEMP/npm-view.err"; then
-            cat "$RUNNER_TEMP/npm-view.err" >&2
-            exit 1
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          state=$(on_npm "$name")
+          if [ "$state" = no ]; then
+            not_yet "$name"
+            exit 0
           fi
-          if [ "$rc" -eq 0 ] && [ -n "$found" ]; then
-            echo "$spec is already on npm: skipped"
+          state=$(on_npm "$name@$version")
+          if [ "$state" = yes ]; then
+            echo "$name@$version is already on npm: skipped"
             exit 0
           fi
           npm publish --provenance --access public --ignore-scripts

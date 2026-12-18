@@ -258,9 +258,23 @@ jobs:
       - name: release-pr.yml is light only for versions and changelogs
         run: bash test/release-pr/run.sh
 
+  # The publish step of publish-npm.yml with stubs of npm and pnpm: a package that is not on npm yet is skipped, every
+  # other one publishes, and an npm error other than E404 fails.
+  publish-npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: publish-npm.yml skips packages that are not on npm yet
+        run: bash test/publish-npm/run.sh
+
   check:
     if: always()
-    needs: [gates, templates, site-broken, tests-guard, em-dash-emoji, finish-release, sync-template-pins, tsconfig-standard, release-pr]
+    needs: [gates, templates, site-broken, tests-guard, em-dash-emoji, finish-release, sync-template-pins, tsconfig-standard, release-pr, publish-npm]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
