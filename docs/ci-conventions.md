@@ -246,7 +246,7 @@ This repository's `ci.yml` runs the three gates on `test/site`, which passes the
 
 With `pr-body: true`, the job `pr-body` fails a pull request whose author is not a bot (Dependabot, release-please and `github-actions` open theirs without the template) when:
 
-- its body lacks one of the headings `## What changed`, `## Why`, `## Linked issue` and `## Risk and revert`. These are the headings the community pull request template and the bodies CedarLoom agents write have in common, so both pass.
+- its body lacks one of the headings `## Summary`, `## Linked issue`, `## Done when` and `## Risk`, the four sections of the community pull request template.
 - its branch matches `^[a-z]+/[0-9]+-` (for example `fix/42-login`) and GitHub's closing issue references of the pull request lack that issue of the same repository. A `Closes #42` line in the body adds it.
 
 The error names what to add. The job reads the body from the API and reruns on `edited`, so a fixed body turns it green without a push. A caller that requires `check` covers it through `gates`; without `check` the required check is `<caller job> / pr-body`, for example `gates / pr-body`.
