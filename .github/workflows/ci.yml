@@ -187,6 +187,20 @@ jobs:
       - name: The tests guard fails each weakened test
         run: bash test/tests-guard/run.sh
 
+  # pin-auto-merge.yml runs only on Dependabot pull requests of its callers. This job runs its two script steps on
+  # stubbed pull requests: only a minor or patch pin update made by Dependabot alone may turn auto-merge on.
+  pin-auto-merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Auto-merge only minor and patch pin updates Dependabot alone made
+        run: bash test/pin-auto-merge/run.sh
+
   # The em-dash-emoji step of gates.yml passes on this repository's files. This job runs it on scratch repositories:
   # each em dash and emoji in a tracked text file has to fail it.
   em-dash-emoji:
@@ -274,7 +288,7 @@ jobs:
 
   check:
     if: always()
-    needs: [gates, templates, site-broken, tests-guard, em-dash-emoji, finish-release, sync-template-pins, tsconfig-standard, release-pr, publish-npm]
+    needs: [gates, templates, site-broken, tests-guard, pin-auto-merge, em-dash-emoji, finish-release, sync-template-pins, tsconfig-standard, release-pr, publish-npm]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

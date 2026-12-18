@@ -1,8 +1,10 @@
 name: Pin auto-merge
 
-# Reusable: on a Dependabot pull request that changes only the pins of LandinHaus/workflows, turn on
-# auto-merge (squash); the ruleset then merges it once the required `check` is green. Any other change stays for the
-# owner. The caller runs it on `pull_request` and grants `contents: write` and `pull-requests: write` to this job only.
+# Reusable: on a Dependabot pull request that changes only the pins of LandinHaus/workflows, by a minor or patch
+# update, and whose every commit Dependabot made, turn on auto-merge (squash); the ruleset then merges it once the
+# required `check` is green. Any other pull request stays for the owner, and a run that finds a major update or a
+# commit by someone else turns off auto-merge an earlier run turned on. The caller runs it on `pull_request` and grants
+# `contents: write` and `pull-requests: write` to this job only.
 # Only for a repository whose ruleset requires `check`: without a pending required check GitHub refuses auto-merge,
 # this job fails and the pull request waits for the owner.
 # Accepted risk: a compromised release of LandinHaus/workflows reaches every caller after the Dependabot cooldown.
@@ -20,21 +22,65 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - id: metadata
-        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-      - name: Enable auto-merge for pin updates only
+      # Before fetch-metadata, which reads only the first commit: a later commit by anyone else must not ride along.
+      # Dependabot's commits name dependabot[bot] as author, web-flow as committer and carry GitHub's signature.
+      - name: Every commit is Dependabot's
+        id: commits
         env:
-          DEPENDENCY_NAMES: ${{ steps.metadata.outputs.dependency-names }}
-          PR_ID: ${{ github.event.pull_request.node_id }}
-          # Not `gh pr merge --auto`: it merges at once when no required check is pending (cli/cli#8792).
-          MUTATION: >-
-            mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) {
-            clientMutationId } }
+          SENDER: ${{ github.event.sender.login }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          names=$(printf '%s' "$DEPENDENCY_NAMES" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep . || true)
-          if [ -z "$names" ]; then echo "No dependency names found; left for the owner."; exit 0; fi
-          others=$(printf '%s\n' "$names" | grep -vxE 'LandinHaus/workflows(/.*)?' || true)
-          if [ -n "$others" ]; then echo "Also updates $others; left for the owner."; exit 0; fi
-          gh api graphql -f id="$PR_ID" -f query="$MUTATION"
+          why=''
+          if [ "$SENDER" != 'dependabot[bot]' ]; then
+            why="This run was started by $SENDER, not Dependabot"
+          else
+            others=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/commits" --jq '.[]
+              | select(.author.login != "dependabot[bot]" or .committer.login != "web-flow"
+                or (.commit.verification.verified | not)) | .sha[0:7]' | tr '\n' ' ')
+            if [ -n "$others" ]; then why="Commits not made by Dependabot: $others"; fi
+          fi
+          echo "why=$why" >> "$GITHUB_OUTPUT"
+      - id: metadata
+        if: ${{ steps.commits.outputs.why == '' }}
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      - name: Turn auto-merge on for minor and patch pin updates only
+        if: ${{ !cancelled() }}
+        env:
+          WHY: ${{ steps.commits.outputs.why }}
+          DEPENDENCIES_JSON: ${{ steps.metadata.outputs.updated-dependencies-json }}
+          PR_ID: ${{ github.event.pull_request.node_id }}
+          # Not `gh pr merge --auto`: it merges at once when no required check is pending (cli/cli#8792).
+          ENABLE: >-
+            mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) {
+            clientMutationId } }
+          DISABLE: >-
+            mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }
+          STATE: >-
+            query($id: ID!) { node(id: $id) { ... on PullRequest { autoMergeRequest { enabledAt } } } }
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          why=$WHY
+          if [ -z "$why" ]; then
+            why=$(printf '%s' "${DEPENDENCIES_JSON:-[]}" | jq -r '
+              (map(select(.dependencyName | test("^LandinHaus/workflows(/.*)?$") | not) | .dependencyName)) as $others
+              | (map(select(.updateType | IN("version-update:semver-minor", "version-update:semver-patch") | not)
+                  | "\(.dependencyName) (\(.updateType // "" | if . == "" then "no update type" else . end))")) as $major
+              | if length == 0 then "No updated dependencies found"
+                elif ($others | length) > 0 then "Also updates \($others | join(", "))"
+                elif ($major | length) > 0 then "Not a minor or patch update: \($major | join(", "))"
+                else "" end')
+          fi
+          if [ -n "$why" ]; then
+            echo "$why; left for the owner."
+            on=$(gh api graphql -f id="$PR_ID" -f query="$STATE" --jq '.data.node.autoMergeRequest != null')
+            if [ "$on" = true ]; then
+              gh api graphql -f id="$PR_ID" -f query="$DISABLE" > /dev/null
+              echo "Turned off the auto-merge an earlier run turned on."
+            fi
+            exit 0
+          fi
+          gh api graphql -f id="$PR_ID" -f query="$ENABLE"
