@@ -56,28 +56,40 @@ jobs:
           full() { echo "::notice title=Release pull request::full CI: $1"; exit 0; }
           tmp=$(mktemp -d)
           base=$(git merge-base "$BASE" "$HEAD") || full "no merge base of $BASE and $HEAD"
+          # Release files have plain names; any other character (a space, a colon, a newline) runs full CI, so every
+          # path below is one word that git prints unquoted. \055 is the hyphen: a trailing - in a tr set is not portable.
+          odd=$(git diff --name-only -z --no-renames "$base" "$HEAD" | LC_ALL=C tr -d '\055\000A-Za-z0-9._/@+' | wc -c)
+          [ "$((odd))" -eq 0 ] || full "a changed file has a name with other characters than letters, digits and ._/@+-"
           # The allowlist and the old versions come from the base, which this pull request cannot change.
           git show "$base:release-please-config.json" > "$tmp/config.json" 2> /dev/null || full "no release-please-config.json"
           git show "$base:.release-please-manifest.json" > "$tmp/old.json" 2> /dev/null || full "no manifest at the base"
           git show "$HEAD:.release-please-manifest.json" > "$tmp/new.json" 2> /dev/null || full "no manifest at the head"
 
-          # Each package whose version changed: path, old version, new version and changelog path.
+          # Each package whose version changed: path, old version, new version and changelog path, empty with skip-changelog.
           jq -r --slurpfile old "$tmp/old.json" --slurpfile new "$tmp/new.json" '
             . as $c | $c.packages // {} | keys[] as $p
             | select($old[0][$p] != null and $new[0][$p] != null and $old[0][$p] != $new[0][$p])
-            | [$p, $old[0][$p], $new[0][$p], ($c.packages[$p]["changelog-path"] // $c["changelog-path"] // "CHANGELOG.md")]
+            | [$p, $old[0][$p], $new[0][$p],
+                (if ($c.packages[$p]["skip-changelog"] // $c["skip-changelog"] // false) then ""
+                 else $c.packages[$p]["changelog-path"] // $c["changelog-path"] // "CHANGELOG.md" end)]
             | @tsv' "$tmp/config.json" > "$tmp/bumps.tsv" || full "unreadable release-please configuration"
           [ -s "$tmp/bumps.tsv" ] || full "no version changed in .release-please-manifest.json"
 
-          # Release checks, failing the job: each version increases and its changelog has its heading.
+          # A prerelease or any other version that sort -V cannot order runs full CI.
           semver='^[0-9]+[.][0-9]+[.][0-9]+$'
+          while IFS=$'\t' read -r path old new _; do
+            [[ $old =~ $semver && $new =~ $semver ]] || full "$path: $old -> $new is not a plain version"
+          done < "$tmp/bumps.tsv"
+
+          # Release checks, failing the job: each version increases and its changelog has its heading.
           failed=0
           while IFS=$'\t' read -r path old new changelog; do
             prefix=$([ "$path" = . ] || printf '%s/' "$path")
-            if ! [[ $old =~ $semver && $new =~ $semver ]] || [ "$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -n 1)" != "$new" ]; then
+            if [ "$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -n 1)" != "$new" ]; then
               echo "::error title=Release pull request::$path: version $old -> $new does not increase"
               failed=1
             fi
+            [ -n "$changelog" ] || continue
             # grep without -q reads to the end, so git show gets no SIGPIPE under pipefail.
             if ! git show "$HEAD:$prefix$changelog" 2> /dev/null | grep -E "^#{2,3} \[?${new//./[.]}\]?([ (]|$)" > /dev/null; then
               echo "::error title=Release pull request::$prefix$changelog has no heading for $new"
@@ -87,45 +99,48 @@ jobs:
           [ "$failed" = 0 ] || exit 1
 
           # The allowlist as git pathspecs: the manifest, each package's changelog, the files of its release type and its
-          # extra-files, and the caller's `allow`.
-          {
-            echo ':(literal).release-please-manifest.json'
-            jq -r '. as $c | $c.packages // {} | to_entries[] | .key as $p | .value as $v
-              | ($p | if . == "." then "" else . + "/" end) as $pre
-              | ($v["release-type"] // $c["release-type"] // "") as $t
-              | (":(literal)" + $pre + ($v["changelog-path"] // $c["changelog-path"] // "CHANGELOG.md")),
-                ({node: ["package.json", "package-lock.json", "npm-shrinkwrap.json"], python: ["pyproject.toml", "setup.py", "setup.cfg"],
-                  simple: ["version.txt"]}[$t] // [] | .[] | ":(literal)" + $pre + .),
-                (($v["extra-files"] // []) + ($c["extra-files"] // []) | .[]
-                  | if type == "string" then {path: .} else . end
-                  | (if .glob then ":(glob)" else ":(literal)" end) + $pre + (.path | ltrimstr("/")))' "$tmp/config.json"
-            printf '%s\n' "${ALLOW:-}" | sed '/^[[:space:]]*$/d; s/^/:(glob)/'
-          } > "$tmp/allow"
+          # extra-files (a path with a leading / from the repository root), and the caller's `allow`.
+          jq -r '. as $c | $c.packages // {} | to_entries[] | .key as $p | .value as $v
+            | ($p | if . == "." then "" else . + "/" end) as $pre
+            | ($v["release-type"] // $c["release-type"] // "") as $t
+            | (if ($v["skip-changelog"] // $c["skip-changelog"] // false) then empty
+               else ":(literal)" + $pre + ($v["changelog-path"] // $c["changelog-path"] // "CHANGELOG.md") end),
+              ({node: ["package.json", "package-lock.json", "npm-shrinkwrap.json"], python: ["pyproject.toml", "setup.py", "setup.cfg"],
+                simple: ["version.txt"]}[$t] // [] | .[] | ":(literal)" + $pre + .),
+              (($v["extra-files"] // []) + ($c["extra-files"] // []) | .[]
+                | if type == "string" then {path: .} else . end
+                | (if .glob then ":(glob)" else ":(literal)" end)
+                  + (if (.path | startswith("/")) then .path[1:] else $pre + .path end))' "$tmp/config.json" > "$tmp/allow" ||
+            full "unreadable release-please configuration"
+          echo ':(literal).release-please-manifest.json' >> "$tmp/allow"
+          printf '%s\n' "${ALLOW:-}" | sed '/^[[:space:]]*$/d; s/^/:(glob)/' >> "$tmp/allow"
           allow=()
           while IFS= read -r spec; do allow+=("$spec"); done < "$tmp/allow"
-          changelogs=$(cut -f1,4 "$tmp/bumps.tsv" | awk -F'\t' '{ print ($1 == "." ? "" : $1 "/") $2 }')
+          changelogs=$(cut -f1,4 "$tmp/bumps.tsv" | awk -F'\t' '$2 != "" { print ($1 == "." ? "" : $1 "/") $2 }')
 
           git diff --name-only --no-renames "$base" "$HEAD" | sort > "$tmp/changed"
-          git diff --name-only --no-renames "$base" "$HEAD" -- "${allow[@]}" | sort > "$tmp/allowed"
+          git diff --name-only --no-renames "$base" "$HEAD" -- "${allow[@]}" > "$tmp/allowed" 2> /dev/null ||
+            full "a pathspec of the allowlist that git cannot read"
+          sort -o "$tmp/allowed" "$tmp/allowed"
           outside=$(comm -23 "$tmp/changed" "$tmp/allowed")
           [ -z "$outside" ] || full "changes outside the release files: $(echo "$outside" | head -n 5 | tr '\n' ' ')"
 
           # Each file stays a regular file; only a changelog may be new.
           while read -r _ dst _ _ status file; do
-            if [ "$status" = A ] && grep -qxF "$file" <<< "$changelogs"; then continue; fi
-            [ "$status" = M ] && [ "$dst" = 100644 ] || full "$file: status $status, mode $dst"
-          done < <(git diff --raw --no-renames --no-abbrev "$base" "$HEAD" | tr -d ':' | tr '\t' ' ')
+            [ "$dst" = 100644 ] || full "$file: mode $dst"
+            [ "$status" = M ] || { [ "$status" = A ] && grep -qxF "$file" <<< "$changelogs"; } || full "$file: status $status"
+          done < <(git diff --raw --no-renames --no-abbrev "$base" "$HEAD" | sed 's/^://' | tr '\t' ' ')
 
           pairs=$(cut -f2,3 "$tmp/bumps.tsv")
           while read -r file; do
             if grep -qxF "$file" <<< "$changelogs"; then
               # A changelog only gains lines.
-              deleted=$(git diff --numstat --no-renames "$base" "$HEAD" -- "$file" | cut -f2)
+              deleted=$(git diff --numstat --no-renames "$base" "$HEAD" -- ":(literal)$file" | cut -f2)
               [ "$deleted" = 0 ] || full "$file: $deleted lines removed"
               continue
             fi
             # Every other file: each removed line, with each old version replaced by its new one, is its added line.
-            git diff -U0 --no-color --no-ext-diff --no-textconv --no-renames "$base" "$HEAD" -- "$file" |
+            git diff -U0 --no-color --no-ext-diff --no-textconv --no-renames "$base" "$HEAD" -- ":(literal)$file" |
               PAIRS=$pairs awk '
                 BEGIN { n = split(ENVIRON["PAIRS"], l, "\n"); for (i = 1; i <= n; i++) { split(l[i], p, "\t"); old[i] = p[1]; new[i] = p[2] } }
                 # Replaces a version only where no digit or dot touches it, so 1.0.0 never matches inside 11.0.0.
