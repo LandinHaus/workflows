@@ -3,7 +3,8 @@ name: Pin auto-merge
 # Reusable: on a Dependabot pull request that changes only the pins of LandinHaus/workflows, by a minor or patch
 # update, and whose every commit Dependabot made, turn on auto-merge (squash); the ruleset then merges it once the
 # required `check` is green. Any other pull request stays for the owner, and a run that finds a major update or a
-# commit by someone else turns off auto-merge an earlier run turned on. The caller runs it on `pull_request` and grants
+# commit by someone else turns auto-merge off, also when the owner turned it on: the owner turns it on again after the
+# last push. Auto-merge is bound to the head commit the run checked. The caller runs it on `pull_request` and grants
 # `contents: write` and `pull-requests: write` to this job only.
 # Only for a repository whose ruleset requires `check`: without a pending required check GitHub refuses auto-merge,
 # this job fails and the pull request waits for the owner.
@@ -31,8 +32,9 @@ jobs:
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
+        # A failure here skips fetch-metadata, and the next step then finds no dependencies and turns auto-merge off.
         run: |
-          set -eu
+          set -euo pipefail
           why=''
           if [ "$SENDER" != 'dependabot[bot]' ]; then
             why="This run was started by $SENDER, not Dependabot"
@@ -52,17 +54,19 @@ jobs:
           WHY: ${{ steps.commits.outputs.why }}
           DEPENDENCIES_JSON: ${{ steps.metadata.outputs.updated-dependencies-json }}
           PR_ID: ${{ github.event.pull_request.node_id }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           # Not `gh pr merge --auto`: it merges at once when no required check is pending (cli/cli#8792).
+          # expectedHeadOid: GitHub refuses when a push landed after this run read the commits.
           ENABLE: >-
-            mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) {
-            clientMutationId } }
+            mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id,
+            mergeMethod: SQUASH, expectedHeadOid: $head}) { clientMutationId } }
           DISABLE: >-
             mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }
           STATE: >-
             query($id: ID!) { node(id: $id) { ... on PullRequest { autoMergeRequest { enabledAt } } } }
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
+          set -euo pipefail
           why=$WHY
           if [ -z "$why" ]; then
             why=$(printf '%s' "${DEPENDENCIES_JSON:-[]}" | jq -r '
@@ -76,11 +80,14 @@ jobs:
           fi
           if [ -n "$why" ]; then
             echo "$why; left for the owner."
-            on=$(gh api graphql -f id="$PR_ID" -f query="$STATE" --jq '.data.node.autoMergeRequest != null')
-            if [ "$on" = true ]; then
-              gh api graphql -f id="$PR_ID" -f query="$DISABLE" > /dev/null
-              echo "Turned off the auto-merge an earlier run turned on."
-            fi
+            # set -e does not apply inside a function called with ||, hence the && chain. One retry after a pause.
+            off() {
+              on=$(gh api graphql -f id="$PR_ID" -f query="$STATE" --jq '.data.node.autoMergeRequest != null') &&
+                if [ "$on" = true ]; then
+                  gh api graphql -f id="$PR_ID" -f query="$DISABLE" > /dev/null && echo "Turned auto-merge off."
+                fi
+            }
+            off || { sleep 10; off; }
             exit 0
           fi
-          gh api graphql -f id="$PR_ID" -f query="$ENABLE"
+          gh api graphql -f id="$PR_ID" -f head="$HEAD_SHA" -f query="$ENABLE"
