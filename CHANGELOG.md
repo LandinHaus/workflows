@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.16.0](https://github.com/LandinHaus/workflows/compare/v0.15.0...v0.16.0) (2026-12-19)
+
+
+### Features
+
+* **settings:** manage the settings of the five owners as code ([#107](https://github.com/LandinHaus/workflows/issues/107)) ([fc99c9c](https://github.com/LandinHaus/workflows/commit/fc99c9c223d78e053ee896e6adc93df51d827587))
+
+
+### Bug fixes
+
+* **settings:** organization repositories read the organization allowlist, and the plan reads merge settings ([#108](https://github.com/LandinHaus/workflows/issues/108)) ([a8d95e0](https://github.com/LandinHaus/workflows/commit/a8d95e09d5fa056d154e7445840ffb109ab14a77))
+
 ## [0.15.0](https://github.com/LandinHaus/workflows/compare/v0.14.2...v0.15.0) (2026-12-19)
 
 
