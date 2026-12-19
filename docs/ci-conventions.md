@@ -26,19 +26,19 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
 
 ## What runs and why
 
-A check stays when it catches a fault no other job catches, or is a control the owner requires. Each gate was measured over every CI run of the six repositories from 2026-12-02 to 2026-12-18 (about 560 runs): how often it failed, and whether the failure was a real finding or noise (a false positive, an ignore entry, a fix to the check itself, an infrastructure flake).
+A check stays when it catches a fault no other job catches, or is a control the owner requires.
 
 | Check | Runs on | Why it stays | Cost per run |
 |---|---|---|---|
-| zizmor (job `zizmor`) | every event | the security audit of workflows, required by the owner; the weekly run reports new advisories for pinned actions | 14 s |
+| actionlint, zizmor and the em dash and emoji check (job `static`, one runner) | every event | actionlint and zizmor audit the workflows, zizmor as the security audit the owner requires, and its weekly run reports new advisories for pinned actions; the em dash and emoji check (opt in) keeps both out of tracked text | 20 s |
 | dependency review | pull requests | vulnerabilities and licenses of new dependencies, required by the owner | 4 s |
 | pull request title | pull requests | release-please versions and the changelog come from the squash title; a wrong title releases nothing, silently | 4 s |
 | pull request body (`pr-body`, opt in) | pull requests not opened by a bot | caught the missing `## Risk`, `## Linked issue` and the other template headings three times, each fixed by an edit | 3 s |
 | CodeQL | every event | required by the owner | 40 s |
 | site gates (`a11y`, `perf`, `links`, opt in) | callers that build a site | no caller has turned them on; this repository proves them on `test/site` and `test/site-broken`, only on a pull request that changes them | 69 s and 63 s |
-| `templates`, `self-tests` | this repository | `templates` fails when a template pin drifts, which starts `sync-template-pins.yml`; `self-tests` runs the scripts under `test/` that callers install or run | 7 s and 14 s |
+| `templates`, `self-tests` | this repository | `templates` fails when a template pin drifts, which starts `sync-template-pins.yml`, and runs actionlint on the templates; `self-tests` runs the scripts under `test/` that callers install or run | 7 s and 14 s |
 
-Removed after the measurement, with no real catch in the window: actionlint (0 failures in 486 completed runs), typos (3 failures in 315, each a false positive), the em dash and emoji check (0 in 90), the tests guard (0 in 216, and the CedarLoom watcher makes the same check before its own merge) and the actionlint pass over the templates. A job that needs a pull request skips on every other event, which saved a runner start in 40 percent of the runs.
+There is no typos check and no tests guard. Focused and skipped tests are caught by the lint rules of each repository's own linter: `no-focused-tests` and `no-disabled-tests` or `no-skipped-tests` of the test framework's lint plugin, or `noFocusedTests` and `noSkippedTests` in Biome. Deleting a test file is a review decision.
 
 ## Events, permissions, timeouts, concurrency
 
@@ -63,7 +63,7 @@ Removed after the measurement, with no real catch in the window: actionlint (0 f
 - zizmor's `dependabot-cooldown` audit asks for 7 days. `gates.yml` writes a zizmor config with 3 days when the repository has none; a repository with its own `zizmor.yml` sets `rules.dependabot-cooldown.config.days: 3` there.
 - Auto-merge turned on with `GITHUB_TOKEN` merges as `github-actions[bot]`, and GitHub starts no workflow for events caused by that token, so the pin merge itself runs no push workflow on `main`; the next push runs CI and release-please over it, and the weekly run runs CI (expected from GitHub's documentation, not yet observed).
 - The templates pin each action they share with `.github/workflows` at the same SHA, and the `templates` job of `ci.yml` fails when a template drifts. Dependabot's `github-actions` ecosystem is documented for `/` (`/.github/workflows` and root `action.yml`, https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#directories-or-directory), and cross-directory `group-by: dependency-name` skips security updates and cannot pair different subpath dependency names such as `github/codeql-action/init` and `github/codeql-action/upload-sarif`. Instead, `.github/workflows/sync-template-pins.yml` triggers via `workflow_run` after a failed `CI` run on a Dependabot pull request of this repository, applies the bumped SHAs and version comments from `.github/workflows/*.yml` to `templates/*.yml` via `scripts/sync-template-pins.mjs`, and commits them through GitHub's `createCommitOnBranch` mutation with `[dependabot skip]` in the commit body (so Dependabot can still rebase) using the release App token (`contents: write` only, required) so CI re-runs green automatically. `.github/dependabot.yml` groups `github/codeql-action*` major updates so `init` and `analyze` bump together; if a major security update ever splits them across pull requests, update the remaining subpath and `templates/scorecard.yml` together by hand.
-- Manual bumps, which Dependabot does not see: the pins of `ossf/scorecard-action` in `templates/scorecard.yml`, the zizmor version (in `gates.yml`), the dev container base image digest and pinned tool versions/checksums (in `.devcontainer/Dockerfile`), and the exact npm versions of `@axe-core/cli`, `@lhci/cli` and `linkinator` that the site gates run through `npx` (in `gates.yml`), each at least 3 days old like the Dependabot cooldown.
+- Manual bumps, which Dependabot does not see: the pins of `ossf/scorecard-action` in `templates/scorecard.yml`, the actionlint, ShellCheck and pyflakes release pins and SHA-256 checksums (in `gates.yml` and in the `templates` job of `ci.yml`), the zizmor version (in `gates.yml`), the dev container base image digest and pinned tool versions/checksums (in `.devcontainer/Dockerfile`), and the exact npm versions of `@axe-core/cli`, `@lhci/cli` and `linkinator` that the site gates run through `npx` (in `gates.yml`), each at least 3 days old like the Dependabot cooldown.
 
 ## Inputs
 
@@ -76,6 +76,8 @@ Removed after the measurement, with no real catch in the window: actionlint (0 f
 | `fail-on-severity` | `high` | lowest vulnerability severity that fails dependency review |
 | `pr-title-types` | `feat fix perf refactor docs test build ci chore revert style`, one per line | Conventional Commits types a title may use |
 | `pr-title-subject-pattern` | empty | JavaScript regular expression the whole subject of a title (after the type and scope) matches, passed to `subjectPattern` of [action-semantic-pull-request](https://github.com/amannn/action-semantic-pull-request#configuration); empty checks no subject. The failure message names the pattern |
+| `em-dash-emoji` | `false` | `true` fails when a tracked text file holds an em dash or an emoji (section Em dash and emoji) |
+| `em-dash-emoji-skip` | `**/CHANGELOG.md` | [git glob pathspecs](https://git-scm.com/docs/gitglossary#Documentation/gitglossary.txt-glob), one per line, of tracked files `em-dash-emoji` skips; the default skips the changelogs release-please writes |
 | `dependency-review` | `true` | dependency review on pull requests; `false` only in a private repository without GitHub Code Security (section Private repositories) |
 | `pr-title-only` | `false` | `true` runs only the pull request title check, for a repository that runs no other gate yet (section Title check alone); the body check still runs when `pr-body` is `true` |
 | `a11y` | `false` | `true` runs axe on `site-urls` of the built site and fails on a serious or critical violation (section Site gates) |
@@ -285,6 +287,12 @@ With `pr-body: true`, the job `pr-body` fails a pull request whose author is not
 
 The error names what to add. The job reads the body from the API, so "Re-run failed jobs" after a fix turns it green without a push. A caller that requires `check` covers it through `gates`; without `check` the required check is `<caller job> / pr-body`, for example `gates / pr-body`.
 
+## Em dash and emoji
+
+With `em-dash-emoji: true`, the job `static` fails when a tracked text file holds an em dash (U+2014) or an emoji, with an error on each file, line and column. The emoji ranges are the ones the title pattern above rejects: U+2300 to U+23FF, U+2600 to U+27BF, U+2B00 to U+2BFF, the variation selector U+FE0F and U+1F000 to U+1FBFF. Files with a NUL byte or invalid UTF-8 count as binary and are skipped, as are symbolic links, submodules and the files `em-dash-emoji-skip` names. The default skips every `CHANGELOG.md`: release-please writes its breaking-change heading with an emoji.
+
+This repository's `ci.yml` turns it on. The job `self-tests` of `ci.yml` runs `test/em-dash-emoji/run.sh`, which reads the step from `gates.yml` of the same commit and runs it on scratch repositories. It passes only when clean, untracked, binary and skipped files pass and each em dash and emoji fails with its file, line and column.
+
 ## TypeScript standard check
 
 The root package `@landinhaus/workflows` ships one bin, `tsconfig-standard`. It fails when a tracked `*tsconfig*.json`, or a config a project reference names, is not `strict`, turns a strict flag off, or misses `noUncheckedIndexedAccess`, `noImplicitOverride` or `noFallthroughCasesInSwitch`. It reads each config as the consumer's own `tsc --showConfig` resolves it.
@@ -455,7 +463,7 @@ Each private repository writes this deviation down with its substitute gates:
 
 | Gate | Substitute |
 |---|---|
-| CodeQL for workflows | zizmor |
+| CodeQL for workflows | actionlint and zizmor |
 | CodeQL for Python | ruff with `select = ["ALL"]` and basedpyright `recommended` |
 | CodeQL for TypeScript | Oxlint with typed rules as errors and `tsc` strict |
 | CodeQL for PHP (not analyzed by CodeQL) | `php -l` and PHPStan |
@@ -468,7 +476,7 @@ The agents' gh token on the owner's machine carries the `workflow` scope, so an 
 
 ## Product-side tools the gates assume
 
-The gates cover workflows, dependencies and titles. Each product repository runs its own build, test, lint and format jobs and lists them in `needs` of `check`:
+The gates cover workflows, em dashes and emoji, dependencies and titles. Each product repository runs its own build, test, lint and format jobs and lists them in `needs` of `check`:
 
 - pnpm workspaces for JavaScript and TypeScript, without Turborepo; affected-only runs through pnpm's filter or `dorny/paths-filter`
 - Oxlint as the linter, with import rules for boundaries and cycles, plus knip
