@@ -23,7 +23,9 @@ jq -e '(.orgs // {} | keys | all(test("^[A-Za-z0-9-]+$"))) and (.repos | keys | 
   and (.repos | keys | all(test("/[.]+$") | not))' <<<"$STATE" >/dev/null ||
   { echo "settings.sh: $FILE names an owner or repository that is not a plain GitHub name" >&2; exit 2; }
 
-MODE="" OWNER="" CHANGES=0 OWNER_STEPS=0 ERRORS=0
+MODE="" OWNER="" SCOPE="" CHANGES=0 OWNER_STEPS=0 ERRORS=0
+# in_scope <owner|owner/repo>: the run covers it (no arguments cover everything; an owner covers its repositories).
+in_scope() { local a; [ -z "$SCOPE" ] && return 0; for a in $SCOPE; do case $1 in "$a" | "$a"/*) return 0 ;; esac; done; return 1; }
 say() { printf '%s\n' "$*"; }
 err() { say "  ERROR  $*"; ERRORS=$((ERRORS + 1)); }
 
@@ -121,6 +123,16 @@ actions_policy() {
   else err "$scope: Actions policy read back $(read_json "$base/actions/permissions" "$filter")"; fi
 }
 
+# org_gate <repo>: 0 while the repository's organization is on `selected`; 1 in a plan that also plans the organization
+# (its change shows above); else 2 with an error, since the repository would read an allowlist nobody set.
+org_gate() {
+  local o=${1%%/*} have
+  have=$(read_json "orgs/$o/actions/permissions" '.allowed_actions')
+  [ "$have" = '"selected"' ] && return 0
+  [ "$MODE" = plan ] && [ "$have" != '"unreadable"' ] && in_scope "$o" && return 1
+  err "$1: Actions policy: the organization's policy is $have, not selected; plan or apply the organization first"
+  return 2
+}
 # allowlist_covered <repo> <allowlist JSON>: the allowlist the repository reads (its organization's) allows GitHub-owned
 # actions, not every verified creator, and holds every entry; else an error, since that CI would fail with "not allowed"
 # or the list is wider than the file.
@@ -248,15 +260,14 @@ check_repo() {
   if jq -e --arg o "${r%%/*}" '.orgs | has($o)' <<<"$STATE" >/dev/null; then
     # Under the organization's `selected` policy GitHub answers 409 to a repository allowlist ("already set at the
     # organization"), and the repository reads the organization's list: check that it covers the repository's entries.
-    # Only while the organization is on `selected`: else the repository would read a list nobody set.
-    local org
-    org=$(read_json "orgs/${r%%/*}/actions/permissions" '.allowed_actions')
-    if [ "$org" != '"selected"' ]; then err "$r: Actions policy: the organization's policy is $org, not selected; plan the organization first"
-    else
+    local gate=0
+    org_gate "$r" || gate=$?
+    if [ "$gate" -lt 2 ]; then
       ensure "$r" "Actions policy" "repos/$r/actions/permissions" "$POLICY" "$(jq -c .actions <<<"$w")" \
         api_body PUT "repos/$r/actions/permissions" "$(jq -c .actions <<<"$w")"
-      allowlist_covered "$r" "$(jq -c .allowlist <<<"$w")"
     fi
+    if [ "$gate" -eq 0 ]; then allowlist_covered "$r" "$(jq -c .allowlist <<<"$w")"
+    elif [ "$gate" -eq 1 ]; then say "  wait   allowlist: the organization's, checked once its policy is selected"; fi
   else
     actions_policy "$r" "repos/$r" "$(jq -c .actions <<<"$w")" "$(jq -c .allowlist <<<"$w")"
   fi
@@ -366,6 +377,14 @@ self_test() {
   # shellcheck disable=SC2329 # called by allowlist_covered
   api() { echo '{"github_owned_allowed":false,"verified_allowed":true,"patterns_allowed":["a@*"]}' | jq -r "$3"; }
   [ "$(allowlist_covered o/r '["a@*"]')" = "  ERROR  o/r: the organization allowlist lacks GitHub-owned actions (verified creators are allowed)" ]
+  # the organization gate: selected passes; otherwise a plan of the organization waits, anything else is an error
+  local rc
+  api() { echo '{"allowed_actions":"selected"}' | jq -r "$3"; }
+  ERRORS=0; org_gate o/r; [ "$ERRORS" = 0 ]
+  api() { echo '{"allowed_actions":"all"}' | jq -r "$3"; }
+  SCOPE="" MODE=plan; rc=0; org_gate o/r || rc=$?; [ "$rc" = 1 ]; [ "$ERRORS" = 0 ]
+  SCOPE="o/r"; rc=0; org_gate o/r >/dev/null || rc=$?; [ "$rc" = 2 ]; [ "$ERRORS" = 1 ]
+  SCOPE="" MODE=apply; rc=0; org_gate o/r >/dev/null || rc=$?; [ "$rc" = 2 ]; [ "$ERRORS" = 2 ]
   say "self-test ok"
 }
 
@@ -376,7 +395,6 @@ case ${1:-} in
 esac
 # Optional arguments narrow the run: an owner covers its organization settings and repositories, owner/repo one repository.
 SCOPE="$*"
-in_scope() { local a; [ -z "$SCOPE" ] && return 0; for a in $SCOPE; do case $1 in "$a" | "$a"/*) return 0 ;; esac; done; return 1; }
 
 for OWNER in $(jq -r '[(.orgs | keys[]), (.repos | keys[] | split("/")[0])] | unique[]' <<<"$STATE"); do
   repos=$(jq -r --arg o "$OWNER" '.repos | keys[] | select(startswith($o + "/"))' <<<"$STATE")
