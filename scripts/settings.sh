@@ -1,0 +1,325 @@
+#!/usr/bin/env bash
+# settings.sh: compares the GitHub settings of settings/github.yml with the live settings of its organizations and
+# repositories (docs/ci-conventions.md, Settings as code).
+#
+# Usage: settings.sh plan [owner/repo|owner ...]   prints each difference and changes nothing
+#        settings.sh apply [owner/repo|owner ...]  sets each difference and reads it back
+#        settings.sh --self-test                   checks the file and the comparisons offline
+#
+# Each check reads the live value, compares it with the desired one, and prints `ok`, `change` (with now and want),
+# or `owner` for a setting only the owner can change. The last line counts them: `changes: N, owner steps: N,
+# errors: N`. A value it cannot read is an error, never a change. Exit 1 on any error, else 0.
+#
+# Tokens: GH_TOKEN_<owner> (non-alphanumerics as `_`, for example GH_TOKEN_eikelandin) for each owner, else GH_TOKEN,
+# else the gh login.
+set -euo pipefail
+set -f # allowlist entries hold `*`; never expand them against files
+
+for c in gh jq yq; do command -v "$c" >/dev/null || { echo "settings.sh needs $c" >&2; exit 2; }; done
+FILE=${SETTINGS_FILE:-$(cd "$(dirname "$0")/.." && pwd)/settings/github.yml}
+STATE=$(yq -o=json '.' "$FILE")
+# Names go into API paths: only plain owner and owner/repository names.
+jq -e '(.orgs // {} | keys | all(test("^[A-Za-z0-9-]+$"))) and (.repos | keys | all(test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")))
+  and (.repos | keys | all(test("/[.]+$") | not))' <<<"$STATE" >/dev/null ||
+  { echo "settings.sh: $FILE names an owner or repository that is not a plain GitHub name" >&2; exit 2; }
+
+MODE="" OWNER="" CHANGES=0 OWNER_STEPS=0 ERRORS=0
+say() { printf '%s\n' "$*"; }
+err() { say "  ERROR  $*"; ERRORS=$((ERRORS + 1)); }
+
+# api: gh api with the token of the owner being checked.
+api() {
+  local var="GH_TOKEN_${OWNER//[^A-Za-z0-9]/_}"
+  if [ -n "${!var:-}" ]; then GH_TOKEN=${!var} gh api "$@"; else gh api "$@"; fi
+}
+
+# api_body <method> <path> <JSON>: a write with a JSON body.
+api_body() { api -X "$1" "$2" --input - <<<"$3"; }
+
+# read_json <path> <jq filter>: the filter's value as sorted compact JSON, or "unreadable".
+read_json() {
+  local out
+  out=$(api "$1" --jq "($2) | tojson" 2>/dev/null) && out=$(jq -cS . <<<"$out" 2>/dev/null) && [ -n "$out" ] || out='"unreadable"'
+  printf '%s' "$out"
+}
+# read_flag <path>: true when GET answers 2xx, false on 404, else "unreadable" (endpoints that answer 204 or 404).
+read_flag() {
+  local out
+  if out=$(api "$1" 2>&1); then echo true; else case $out in *"HTTP 404"*) echo false ;; *) echo '"unreadable"' ;; esac; fi
+}
+
+# settle <scope> <label> <have> <want> <reread command> -- <apply command...>: compares; apply mode applies and reads
+# back with the reread command (evaluated with eval so it can call read_json again).
+settle() {
+  local scope=$1 label=$2 have want reread=$5; have=$3; want=$(jq -cS . <<<"$4"); shift 6
+  if [ "$have" = '"unreadable"' ]; then err "$scope: $label: cannot read it"; return 0; fi
+  if [ "$have" = "$want" ]; then say "  ok     $label"; return 0; fi
+  CHANGES=$((CHANGES + 1))
+  say "  change $label"; say "         now:  $have"; say "         want: $want"
+  [ "$MODE" = apply ] || return 0
+  "$@" >/dev/null || { err "$scope: $label: apply failed"; return 0; }
+  have=$(eval "$reread")
+  if [ "$have" = "$want" ]; then say "         read back: ok"; else err "$scope: $label: read back $have"; fi
+}
+# ensure <scope> <label> <GET path> <jq filter> <want> <apply command...>: settle on one GET.
+ensure() {
+  local scope=$1 label=$2 path=$3 filter=$4 want=$5; shift 5
+  settle "$scope" "$label" "$(read_json "$path" "$filter")" "$want" "read_json $(printf %q "$path") $(printf %q "$filter")" -- "$@"
+}
+# ensure_flag <scope> <label> <path> <true|false>: a setting that is on when GET answers 2xx; PUT turns it on, DELETE off.
+ensure_flag() {
+  local m=DELETE; [ "$4" = true ] && m=PUT
+  settle "$1" "$2" "$(read_flag "$3")" "$4" "read_flag $(printf %q "$3")" -- api -X "$m" "$3"
+}
+# ensure_enabled <scope> <label> <path> <true|false>: a setting GET reports as .enabled; PUT turns it on, DELETE off.
+ensure_enabled() {
+  local m=DELETE; [ "$4" = true ] && m=PUT
+  ensure "$1" "$2" "$3" '.enabled' "$4" api -X "$m" "$3"
+}
+
+# repo_want <repo>: the desired settings of a repository, defaults overridden by its entry; allowlists add.
+repo_want() {
+  jq -c --arg r "$1" '.defaults as $d | .repos[$r] as $o | if $o == null then error("\($r) is not in repos") else
+    ($d * ($o | del(.allowlist))) + {allowlist: (($d.allowlist + ($o.allowlist // [])) | unique)} end' <<<"$STATE"
+}
+# org_allowlist <org>: the union of the allowlists of the organization's repositories.
+org_allowlist() {
+  jq -c --arg o "$1" '.defaults.allowlist + [.repos | to_entries[] | select(.key | startswith($o + "/")) | (.value.allowlist // [])[]]
+    | unique' <<<"$STATE"
+}
+
+POLICY='{enabled,allowed_actions,sha_pinning_required}'
+ALLOWED='{github_owned_allowed,verified_allowed,patterns_allowed:(.patterns_allowed|sort)}'
+# actions_policy <scope> <API base> <policy want> <allowlist JSON>: the Actions policy and its allowlist after one
+# answer. GitHub answers 409 to the allowlist while the policy is not `selected`, so the policy goes first; if the
+# allowlist then fails, the policy read before is put back, so nothing is left on `selected` without its allowlist.
+actions_policy() {
+  local scope=$1 base=$2 wantp filter=$POLICY before have want
+  wantp=$(jq -cS . <<<"$3")
+  [ "${base%%/*}" = orgs ] && filter='{enabled_repositories,allowed_actions,sha_pinning_required}'
+  want=$(jq -cS '{github_owned_allowed:true,verified_allowed:false,patterns_allowed:sort}' <<<"$4")
+  before=$(read_json "$base/actions/permissions" "$filter")
+  [ "$before" = '"unreadable"' ] && { err "$scope: Actions policy: cannot read it"; return 0; }
+  have=null
+  [ "$(jq -r .allowed_actions <<<"$before")" = selected ] && have=$(read_json "$base/actions/permissions/selected-actions" "$ALLOWED")
+  [ "$have" = '"unreadable"' ] && { err "$scope: allowlist: cannot read it"; return 0; }
+  if [ "$before" = "$wantp" ] && [ "$have" = "$want" ]; then say "  ok     Actions policy and allowlist"; return 0; fi
+  CHANGES=$((CHANGES + 1))
+  say "  change Actions policy and allowlist"
+  [ "$before" = "$wantp" ] || { say "         policy now:  $before"; say "         policy want: $wantp"; }
+  say "         allowlist adds: $(jq -nr --argjson h "$have" --argjson w "$want" '($w.patterns_allowed - ($h.patterns_allowed // [])) | join(" ") | if . == "" then "none" else . end')"
+  say "         allowlist removes: $(jq -nr --argjson h "$have" --argjson w "$want" '(($h.patterns_allowed // []) - $w.patterns_allowed) | join(" ") | if . == "" then "none" else . end')"
+  [ "$MODE" = apply ] || return 0
+  api_body PUT "$base/actions/permissions" "$wantp" >/dev/null || { err "$scope: Actions policy: apply failed"; return 0; }
+  if ! api_body PUT "$base/actions/permissions/selected-actions" "$want" >/dev/null ||
+    [ "$(read_json "$base/actions/permissions/selected-actions" "$ALLOWED")" != "$want" ]; then
+    api_body PUT "$base/actions/permissions" "$(jq -c 'with_entries(select(.value != null))' <<<"$before")" >/dev/null || true
+    err "$scope: allowlist not set; policy put back to $(read_json "$base/actions/permissions" "$filter")"
+    return 0
+  fi
+  if [ "$(read_json "$base/actions/permissions" "$filter")" = "$wantp" ]; then say "         read back: ok"
+  else err "$scope: Actions policy read back $(read_json "$base/actions/permissions" "$filter")"; fi
+}
+
+# desired_rules <ruleset want> <required checks JSON>: stdin the live ruleset (or {}), stdout the rules it must hold:
+# its rules of other types, then each wanted rule with the live parameters overlaid by the wanted ones. The
+# required_status_checks rule gets the required checks (source GitHub Actions, 15368).
+desired_rules() {
+  jq -c --argjson w "$1" --argjson req "$2" '
+    (.rules // []) as $r | ($w.rules | map(.type)) as $types
+    | [$r[] | select(.type | IN($types[]) | not)]
+      + [$w.rules[] | . as $x
+         | ([$r[] | select(.type == $x.type)][0] // {type: $x.type}) as $live
+         | if ($x.parameters // null) == null and ($live.parameters // null) == null then {type: $x.type}
+           else {type: $x.type, parameters: (($live.parameters // {}) * ($x.parameters // {}))} end
+         | if .type == "required_status_checks"
+           then .parameters.required_status_checks = [$req[] | {context: ., integration_id: 15368}] else . end]'
+}
+# rules_match <want rules> <got rules>: the same rule types, and each parameter asked for has the asked value (GitHub
+# may add parameters with their defaults).
+rules_match() {
+  jq -e -n --argjson w "$1" --argjson g "$2" '
+    ([$w[].type] | sort) == ([$g[].type] | sort)
+    and ($w | all(. as $x | $g | any(.type == $x.type
+         and ((.parameters // {}) as $gp | ($x.parameters // {}) | to_entries | all(.value == $gp[.key])))))' >/dev/null
+}
+# describe_rules <rules>: one compact line per rule, sorted, to show a ruleset difference.
+describe_rules() { jq -c 'sort_by(.type)[]' <<<"$1" | sed 's/^/           /'; }
+
+ruleset() {
+  local r=$1 name=$2 w=$3 req=$4 id cur want got body resp
+  id=$(api "repos/$r/rulesets?includes_parents=false" --jq ".[] | select(.source_type == \"Repository\" and .name == $(jq -Rn --arg n "$name" '$n')) | .id" 2>/dev/null) ||
+    { err "$r: ruleset '$name': cannot read it"; return 0; }
+  id=${id%%$'\n'*}
+  if [ -n "$id" ]; then cur=$(api "repos/$r/rulesets/$id" 2>/dev/null) || { err "$r: ruleset '$name': cannot read it"; return 0; }
+  else cur='{}'; fi
+  want=$(desired_rules "$w" "$req" <<<"$cur")
+  got=$(jq -c '.rules // []' <<<"$cur")
+  if [ -n "$id" ] && [ "$(jq -r .enforcement <<<"$cur")" = active ] && rules_match "$want" "$got"; then say "  ok     ruleset '$name'"; return 0; fi
+  CHANGES=$((CHANGES + 1))
+  say "  change ruleset '$name' ${id:-(new)}; bypass actors stay: $(jq -c '.bypass_actors // []' <<<"$cur")"
+  say "         now:"; describe_rules "$got"; say "         want:"; describe_rules "$want"
+  [ "$MODE" = apply ] || return 0
+  if [ -n "$id" ]; then
+    body=$(jq -c --argjson rules "$want" '{name, target, enforcement: "active", conditions, bypass_actors: (.bypass_actors // []), rules: $rules}' <<<"$cur")
+    resp=$(api_body PUT "repos/$r/rulesets/$id" "$body") || { err "$r: ruleset '$name': apply failed"; return 0; }
+  else
+    body=$(jq -nc --arg n "$name" --argjson w "$w" --argjson rules "$want" \
+      '{name: $n, target: $w.target, enforcement: "active", conditions: {ref_name: {include: $w.include, exclude: []}}, bypass_actors: [], rules: $rules}')
+    resp=$(api_body POST "repos/$r/rulesets" "$body") || { err "$r: ruleset '$name': apply failed"; return 0; }
+  fi
+  id=$(jq -r .id <<<"$resp")
+  if rules_match "$want" "$(api "repos/$r/rulesets/$id" --jq .rules)"; then say "         read back: ok (ruleset $id)"
+  else err "$r: ruleset '$name' ($id): read back differs"; fi
+}
+
+# environment <repo> <name> <policies JSON>: the environment exists and deploys only from the listed branches
+# (`tag:<pattern>` for a tag); policies not listed are removed.
+POLICIES='[.branch_policies[] | (if .type == "tag" then "tag:" else "" end) + .name] | sort'
+environment() {
+  local path; path="repos/$1/environments/$(jq -rn --arg e "$2" '$e | @uri')"
+  settle "$1" "environment $2: deployment branches $3" "$(env_state "$path")" "$(jq -c '{policies: sort}' <<<"$3")" \
+    "env_state $(printf %q "$path")" -- environment_apply "$path" "$3"
+}
+# env_state <path>: {"policies": [...]} for custom deployment branch policies, else what the environment allows.
+env_state() {
+  local p
+  case $(read_flag "$1") in false) echo '{"policies":"no environment"}'; return ;; true) ;; *) echo '"unreadable"'; return ;; esac
+  p=$(read_json "$1" '.deployment_branch_policy | if . == null then "every branch" elif .custom_branch_policies then true else "protected branches" end')
+  [ "$p" = true ] && p=$(read_json "$1/deployment-branch-policies?per_page=100" "$POLICIES")
+  if [ "$p" = '"unreadable"' ]; then echo "$p"; else jq -cS '{policies: .}' <<<"$p"; fi
+}
+environment_apply() {
+  local path=$1 p id
+  api_body PUT "$path" '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' >/dev/null || return 1
+  for p in $(jq -r '.[]' <<<"$2"); do
+    if ! api "$path/deployment-branch-policies?per_page=100" --jq "$POLICIES" | jq -e --arg p "$p" 'index($p)' >/dev/null; then
+      case $p in tag:*) api -X POST "$path/deployment-branch-policies" -f name="${p#tag:}" -f type=tag >/dev/null || return 1 ;;
+        *) api -X POST "$path/deployment-branch-policies" -f name="$p" -f type=branch >/dev/null || return 1 ;; esac
+    fi
+  done
+  for id in $(api "$path/deployment-branch-policies?per_page=100" --jq '.branch_policies[] | "\(.id)\t\(if .type == "tag" then "tag:" else "" end)\(.name)"' |
+    jq -Rr --argjson w "$2" 'split("\t") | select(.[1] as $n | $w | index($n) | not) | .[0]'); do
+    api -X DELETE "$path/deployment-branch-policies/$id" >/dev/null || return 1
+  done
+}
+
+check_repo() {
+  local r=$1 w keys
+  w=$(repo_want "$r")
+  keys=$(jq -r '.repo | keys | join(",")' <<<"$w")
+  ensure "$r" "repository settings" "repos/$r" "{$keys}" "$(jq -c .repo <<<"$w")" api_body PATCH "repos/$r" "$(jq -c .repo <<<"$w")"
+  ensure_flag "$r" "Dependabot alerts" "repos/$r/vulnerability-alerts" "$(jq -r .vulnerability_alerts <<<"$w")"
+  keys=$(jq -r '.security_and_analysis | keys | map("\(.): .security_and_analysis.\(.).status") | join(",")' <<<"$w")
+  ensure "$r" "security and analysis" "repos/$r" "{$keys}" "$(jq -c '.security_and_analysis' <<<"$w")" \
+    api_body PATCH "repos/$r" "$(jq -c '{security_and_analysis: (.security_and_analysis | map_values({status: .}))}' <<<"$w")"
+  ensure_enabled "$r" "private vulnerability reporting" "repos/$r/private-vulnerability-reporting" "$(jq -r .private_vulnerability_reporting <<<"$w")"
+  ensure_enabled "$r" "immutable releases" "repos/$r/immutable-releases" "$(jq -r .immutable_releases <<<"$w")"
+  ensure "$r" "CodeQL default setup" "repos/$r/code-scanning/default-setup" '.state' "$(jq -c .codeql_default_setup <<<"$w")" \
+    api -X PATCH "repos/$r/code-scanning/default-setup" -f state="$(jq -r .codeql_default_setup <<<"$w")"
+  ensure "$r" "workflow token" "repos/$r/actions/permissions/workflow" '{default_workflow_permissions,can_approve_pull_request_reviews}' \
+    "$(jq -c .workflow_token <<<"$w")" api_body PUT "repos/$r/actions/permissions/workflow" "$(jq -c .workflow_token <<<"$w")"
+  ensure "$r" "fork pull request approval" "repos/$r/actions/permissions/fork-pr-contributor-approval" '.approval_policy' \
+    "$(jq -c .fork_approval <<<"$w")" api -X PUT "repos/$r/actions/permissions/fork-pr-contributor-approval" -f approval_policy="$(jq -r .fork_approval <<<"$w")"
+  actions_policy "$r" "repos/$r" "$(jq -c .actions <<<"$w")" "$(jq -c .allowlist <<<"$w")"
+  local name # names hold spaces: read them from fd 3, so nothing in the loop reads its input
+  while IFS= read -r name <&3; do
+    ruleset "$r" "$name" "$(jq -c --arg n "$name" '.rulesets[$n]' <<<"$w")" "$(jq -c .required_checks <<<"$w")"
+  done 3< <(jq -r '.rulesets | keys[]' <<<"$w")
+  while IFS= read -r name <&3; do
+    environment "$r" "$name" "$(jq -c --arg e "$name" '.environments[$e]' <<<"$w")"
+  done 3< <(jq -r '.environments // {} | keys[]' <<<"$w")
+  local out
+  out=$(read_json "repos/$r/collaborators?affiliation=outside&per_page=100" '[.[].login] | sort')
+  [ "$out" = '"unreadable"' ] && { err "$r: outside collaborators: cannot read them"; return 0; }
+  if [ "$out" = '[]' ]; then say "  ok     no outside collaborators"
+  else OWNER_STEPS=$((OWNER_STEPS + 1)); say "  owner  outside collaborators $out: the owner removes them"; fi
+}
+
+check_org() {
+  local o=$1 w have
+  w=$(jq -c --arg o "$o" '.org_defaults * (.orgs[$o] // {})' <<<"$STATE")
+  actions_policy "$o" "orgs/$o" '{"enabled_repositories":"all","allowed_actions":"selected","sha_pinning_required":true}' "$(org_allowlist "$o")"
+  ensure "$o" "workflow token" "orgs/$o/actions/permissions/workflow" '{default_workflow_permissions,can_approve_pull_request_reviews}' \
+    "$(jq -c .workflow_token <<<"$w")" api_body PUT "orgs/$o/actions/permissions/workflow" "$(jq -c .workflow_token <<<"$w")"
+  ensure "$o" "fork pull request approval" "orgs/$o/actions/permissions/fork-pr-contributor-approval" '.approval_policy' \
+    "$(jq -c .fork_approval <<<"$w")" api -X PUT "orgs/$o/actions/permissions/fork-pr-contributor-approval" -f approval_policy="$(jq -r .fork_approval <<<"$w")"
+  ensure "$o" "immutable releases" "orgs/$o/settings/immutable-releases" '.enforced_repositories' "$(jq -c .immutable_releases <<<"$w")" \
+    api -X PUT "orgs/$o/settings/immutable-releases" -f enforced_repositories="$(jq -r .immutable_releases <<<"$w")"
+  # Read only: the owner changes 2FA and members (GitHub's API cannot require 2FA).
+  have=$(read_json "orgs/$o" '.two_factor_requirement_enabled')
+  if [ "$have" = '"unreadable"' ] || [ "$have" = null ]; then err "$o: 2FA requirement: cannot read it"
+  elif [ "$have" = "$(jq -c .two_factor_requirement_enabled <<<"$w")" ]; then say "  ok     2FA required"
+  else OWNER_STEPS=$((OWNER_STEPS + 1)); say "  owner  2FA required: now $have; the owner turns it on (Settings, Authentication security)"; fi
+  have=$(read_json "orgs/$o/members?per_page=100" '[.[].login] | sort')
+  if [ "$have" = '"unreadable"' ]; then err "$o: members: cannot read them"
+  elif [ "$have" = "$(jq -cS '.members | sort' <<<"$w")" ]; then say "  ok     members $have"
+  else OWNER_STEPS=$((OWNER_STEPS + 1)); say "  owner  members: now $have, settings name $(jq -c .members <<<"$w")"; fi
+  have=$(read_json "orgs/$o/outside_collaborators?per_page=100" '[.[].login] | sort')
+  if [ "$have" = '"unreadable"' ]; then err "$o: outside collaborators: cannot read them"
+  elif [ "$have" = '[]' ]; then say "  ok     no outside collaborators"
+  else OWNER_STEPS=$((OWNER_STEPS + 1)); say "  owner  outside collaborators $have: the owner removes them"; fi
+}
+
+# unmanaged <owner>: public repositories of the owner that are neither forks, archived, nor in repos.
+unmanaged() {
+  local o=$1 path list
+  if jq -e --arg o "$o" '.orgs | has($o)' <<<"$STATE" >/dev/null; then path="orgs/$o/repos?type=public&per_page=100"; else path="users/$o/repos?type=owner&per_page=100"; fi
+  list=$(read_json "$path" '[.[] | select(.private == false and .fork == false and .archived == false) | .full_name] | sort')
+  [ "$list" = '"unreadable"' ] && { err "$o: repository list: cannot read it"; return 0; }
+  list=$(jq -c --argjson m "$(jq -c '.repos | keys' <<<"$STATE")" '. - $m' <<<"$list")
+  if [ "$list" = '[]' ]; then say "  ok     every public repository is in settings"
+  else OWNER_STEPS=$((OWNER_STEPS + 1)); say "  owner  public repositories not in settings: $list; add each once its checklist is done"; fi
+}
+
+self_test() {
+  local w got
+  # every repository's owner is an organization of the file or the user eikelandin, and each resolves
+  jq -e '(.orgs | keys) as $o | .repos | keys | all(split("/")[0] | IN($o[] , "eikelandin"))' <<<"$STATE" >/dev/null
+  # overrides: workbench requires e2e too, allowlists add to the defaults, environments come from the entry
+  w=$(repo_want RangeFoundry/workbench)
+  jq -e '.required_checks == ["check","e2e"] and (.allowlist | index("crate-ci/typos@*") and index("anchore/scan-action@*"))
+    and .repo.allow_merge_commit == false and .environments.npm == ["main"]' <<<"$w" >/dev/null
+  jq -e '.required_checks == ["check"]' <<<"$(repo_want CedarLoom/brand)" >/dev/null
+  if repo_want nobody/nothing >/dev/null 2>&1; then return 1; fi
+  # the organization allowlist is the union of its repositories' allowlists, and only its own
+  got=$(org_allowlist RangeFoundry)
+  jq -e 'index("anchore/scan-action@*") and index("crate-ci/typos@*") and (index("CedarLoom/.github/.github/workflows/*@*") | not)' <<<"$got" >/dev/null
+  # rules: live parameters stay under wanted ones, other rule types stay, required checks fill in
+  got=$(desired_rules "$(jq -c '.rulesets.main' <<<"$w")" '["check","e2e"]' <<<'{"rules":[{"type":"update"},{"type":"pull_request","parameters":{"allowed_merge_methods":["merge","squash"],"required_review_thread_resolution":false,"automatic_copilot_code_review_enabled":false}},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"checks","integration_id":15368}]}}]}')
+  jq -e '[.[].type] | sort == ["code_scanning","deletion","non_fast_forward","pull_request","required_linear_history","required_signatures","required_status_checks","update"]' <<<"$got" >/dev/null
+  jq -e '.[] | select(.type == "pull_request") | .parameters | .allowed_merge_methods == ["squash"] and .required_review_thread_resolution and .automatic_copilot_code_review_enabled == false' <<<"$got" >/dev/null
+  jq -e '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks == [{"context":"check","integration_id":15368},{"context":"e2e","integration_id":15368}]' <<<"$got" >/dev/null
+  jq -e '.[] | select(.type == "deletion") | has("parameters") | not' <<<"$got" >/dev/null
+  # a compliant ruleset matches whatever the order; a changed or missing rule does not
+  rules_match "$got" "$(jq -c 'reverse' <<<"$got")"
+  if rules_match "$got" "$(jq -c 'map(if .type == "pull_request" then .parameters.allowed_merge_methods = ["merge","squash"] else . end)' <<<"$got")" ||
+    rules_match "$got" "$(jq -c 'map(select(.type != "code_scanning"))' <<<"$got")"; then return 1; fi
+  # the tag ruleset of a repository without one: update and deletion only
+  got=$(desired_rules "$(jq -c '.rulesets["tags: no move or delete"]' <<<"$w")" '["check"]' <<<'{}')
+  [ "$got" = '[{"type":"update"},{"type":"deletion"}]' ]
+  say "self-test ok"
+}
+
+case ${1:-} in
+  --self-test) self_test; exit ;;
+  plan | apply) MODE=$1; shift ;;
+  *) echo "usage: settings.sh plan|apply [owner/repo|owner ...] | --self-test" >&2; exit 2 ;;
+esac
+# Optional arguments narrow the run: an owner covers its organization settings and repositories, owner/repo one repository.
+SCOPE="$*"
+in_scope() { local a; [ -z "$SCOPE" ] && return 0; for a in $SCOPE; do case $1 in "$a" | "$a"/*) return 0 ;; esac; done; return 1; }
+
+for OWNER in $(jq -r '[(.orgs | keys[]), (.repos | keys[] | split("/")[0])] | unique[]' <<<"$STATE"); do
+  repos=$(jq -r --arg o "$OWNER" '.repos | keys[] | select(startswith($o + "/"))' <<<"$STATE")
+  in_scope "$OWNER" || [ -n "$(for r in $repos; do in_scope "$r" && echo "$r"; done)" ] || continue
+  say ""; say "=== $OWNER"
+  if in_scope "$OWNER"; then
+    jq -e --arg o "$OWNER" '.orgs | has($o)' <<<"$STATE" >/dev/null && check_org "$OWNER"
+    unmanaged "$OWNER"
+  fi
+  for r in $repos; do in_scope "$r" && { say "-- $r"; check_repo "$r"; }; done
+done
+say ""
+say "changes: $CHANGES, owner steps: $OWNER_STEPS, errors: $ERRORS"
+[ "$ERRORS" -eq 0 ]
