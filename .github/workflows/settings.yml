@@ -43,19 +43,23 @@ jobs:
       - id: cedarloom
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: CedarLoom,
-                permission-administration: read, permission-actions: read, permission-members: read } # zizmor: ignore[github-app]
+                permission-administration: read, permission-actions: read,
+                permission-organization-administration: read, permission-members: read } # zizmor: ignore[github-app]
       - id: rangefoundry
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: RangeFoundry,
-                permission-administration: read, permission-actions: read, permission-members: read } # zizmor: ignore[github-app]
+                permission-administration: read, permission-actions: read,
+                permission-organization-administration: read, permission-members: read } # zizmor: ignore[github-app]
       - id: landinhaus
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: LandinHaus,
-                permission-administration: read, permission-actions: read, permission-members: read } # zizmor: ignore[github-app]
+                permission-administration: read, permission-actions: read,
+                permission-organization-administration: read, permission-members: read } # zizmor: ignore[github-app]
       - id: filamend
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: filamend,
-                permission-administration: read, permission-actions: read, permission-members: read } # zizmor: ignore[github-app]
+                permission-administration: read, permission-actions: read,
+                permission-organization-administration: read, permission-members: read } # zizmor: ignore[github-app]
       - id: eikelandin
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: eikelandin,
@@ -79,10 +83,10 @@ jobs:
           exit "$rc"
 
   # One open issue holds the newest drift: opened or updated when the nightly plan finds a change, an owner step or an
-  # error, closed when it finds none.
+  # error, or does not finish (an App lost its installation or key), and closed when it finds none.
   drift:
     needs: plan
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'push' && needs.plan.outputs.report != '' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -101,6 +105,7 @@ jobs:
             exit 0
           fi
           body="$RUNNER_TEMP/body.md"
+          [ -n "$REPORT" ] || REPORT="The plan did not finish: see the run's log."
           { echo "The nightly settings plan ($RUN_URL) differs from settings/github.yml. A \`change\` is applied by merging a"
             echo "pull request that changes settings/github.yml (to keep the live value, write it there); an \`owner\` line"
             echo "needs the owner."; echo; echo '```text'; printf '%s\n' "$REPORT"; echo '```'; } > "$body"
@@ -126,19 +131,23 @@ jobs:
       - id: cedarloom
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: CedarLoom,
-                permission-administration: write, permission-actions: read, permission-members: read } # zizmor: ignore[github-app]
+                permission-administration: write, permission-actions: read,
+                permission-organization-administration: write, permission-members: read } # zizmor: ignore[github-app]
       - id: rangefoundry
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: RangeFoundry,
-                permission-administration: write, permission-actions: read, permission-members: read } # zizmor: ignore[github-app]
+                permission-administration: write, permission-actions: read,
+                permission-organization-administration: write, permission-members: read } # zizmor: ignore[github-app]
       - id: landinhaus
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: LandinHaus,
-                permission-administration: write, permission-actions: read, permission-members: read } # zizmor: ignore[github-app]
+                permission-administration: write, permission-actions: read,
+                permission-organization-administration: write, permission-members: read } # zizmor: ignore[github-app]
       - id: filamend
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: filamend,
-                permission-administration: write, permission-actions: read, permission-members: read } # zizmor: ignore[github-app]
+                permission-administration: write, permission-actions: read,
+                permission-organization-administration: write, permission-members: read } # zizmor: ignore[github-app]
       - id: eikelandin
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: eikelandin,
@@ -151,6 +160,8 @@ jobs:
           GH_TOKEN_filamend: ${{ steps.filamend.outputs.token }}
           GH_TOKEN_eikelandin: ${{ steps.eikelandin.outputs.token }}
         run: |
-          set -o pipefail
-          bash scripts/settings.sh apply | tee "$RUNNER_TEMP/apply.txt"
+          rc=0
+          bash scripts/settings.sh apply > "$RUNNER_TEMP/apply.txt" || rc=$?
+          cat "$RUNNER_TEMP/apply.txt"
           { echo '## Settings apply'; echo; echo '```text'; grep -vE '^  ok ' "$RUNNER_TEMP/apply.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"

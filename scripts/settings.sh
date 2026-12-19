@@ -146,30 +146,41 @@ rules_match() {
 # describe_rules <rules>: one compact line per rule, sorted, to show a ruleset difference.
 describe_rules() { jq -c 'sort_by(.type)[]' <<<"$1" | sed 's/^/           /'; }
 
+# scope_of <default branch>: stdin a ruleset (or {}), stdout what it covers and who bypasses it, comparable with the
+# file's: the include list with refs/heads/<default branch> read as ~DEFAULT_BRANCH, sorted.
+scope_of() {
+  jq -cS --arg db "refs/heads/$1" '{enforcement, target, bypass_actors: (.bypass_actors // [] | sort_by(.actor_type, .actor_id)),
+    include: (.conditions.ref_name.include // [] | map(if . == $db then "~DEFAULT_BRANCH" else . end) | sort),
+    exclude: (.conditions.ref_name.exclude // [] | sort)}'
+}
+# ruleset <repo> <name> <ruleset want> <required checks JSON>: the repository's ruleset of that name is active, covers
+# the file's refs with the file's bypass actors (none by default), and holds desired_rules.
 ruleset() {
-  local r=$1 name=$2 w=$3 req=$4 id cur want got body resp
-  id=$(api "repos/$r/rulesets?includes_parents=false" --jq ".[] | select(.source_type == \"Repository\" and .name == $(jq -Rn --arg n "$name" '$n')) | .id" 2>/dev/null) ||
+  local r=$1 name=$2 w=$3 req=$4 id cur want got db scope wscope body resp
+  # shellcheck disable=SC2015 # either read failing is the same error
+  db=$(api "repos/$r" --jq .default_branch 2>/dev/null) &&
+    id=$(api "repos/$r/rulesets?includes_parents=false&per_page=100" --jq ".[] | select(.source_type == \"Repository\" and .name == $(jq -Rn --arg n "$name" '$n')) | .id" 2>/dev/null) ||
     { err "$r: ruleset '$name': cannot read it"; return 0; }
   id=${id%%$'\n'*}
   if [ -n "$id" ]; then cur=$(api "repos/$r/rulesets/$id" 2>/dev/null) || { err "$r: ruleset '$name': cannot read it"; return 0; }
   else cur='{}'; fi
   want=$(desired_rules "$w" "$req" <<<"$cur")
   got=$(jq -c '.rules // []' <<<"$cur")
-  if [ -n "$id" ] && [ "$(jq -r .enforcement <<<"$cur")" = active ] && rules_match "$want" "$got"; then say "  ok     ruleset '$name'"; return 0; fi
+  scope=$(scope_of "$db" <<<"$cur")
+  wscope=$(jq -c '{enforcement: "active", target, bypass_actors: (.bypass_actors // []), conditions: {ref_name: {include, exclude: []}}}' <<<"$w" | scope_of "$db")
+  if [ "$scope" = "$wscope" ] && rules_match "$want" "$got"; then say "  ok     ruleset '$name'"; return 0; fi
   CHANGES=$((CHANGES + 1))
-  say "  change ruleset '$name' ${id:-(new)}; bypass actors stay: $(jq -c '.bypass_actors // []' <<<"$cur")"
-  say "         now:"; describe_rules "$got"; say "         want:"; describe_rules "$want"
+  say "  change ruleset '$name' ${id:-(new)}"
+  [ "$scope" = "$wscope" ] || { say "         scope now:  $scope"; say "         scope want: $wscope"; }
+  rules_match "$want" "$got" || { say "         rules now:"; describe_rules "$got"; say "         rules want:"; describe_rules "$want"; }
   [ "$MODE" = apply ] || return 0
-  if [ -n "$id" ]; then
-    body=$(jq -c --argjson rules "$want" '{name, target, enforcement: "active", conditions, bypass_actors: (.bypass_actors // []), rules: $rules}' <<<"$cur")
-    resp=$(api_body PUT "repos/$r/rulesets/$id" "$body") || { err "$r: ruleset '$name': apply failed"; return 0; }
-  else
-    body=$(jq -nc --arg n "$name" --argjson w "$w" --argjson rules "$want" \
-      '{name: $n, target: $w.target, enforcement: "active", conditions: {ref_name: {include: $w.include, exclude: []}}, bypass_actors: [], rules: $rules}')
-    resp=$(api_body POST "repos/$r/rulesets" "$body") || { err "$r: ruleset '$name': apply failed"; return 0; }
-  fi
+  body=$(jq -nc --arg n "$name" --argjson w "$w" --argjson rules "$want" '{name: $n, target: $w.target, enforcement: "active",
+    conditions: {ref_name: {include: $w.include, exclude: []}}, bypass_actors: ($w.bypass_actors // []), rules: $rules}')
+  if [ -n "$id" ]; then resp=$(api_body PUT "repos/$r/rulesets/$id" "$body") || { err "$r: ruleset '$name': apply failed"; return 0; }
+  else resp=$(api_body POST "repos/$r/rulesets" "$body") || { err "$r: ruleset '$name': apply failed"; return 0; }; fi
   id=$(jq -r .id <<<"$resp")
-  if rules_match "$want" "$(api "repos/$r/rulesets/$id" --jq .rules)"; then say "         read back: ok (ruleset $id)"
+  cur=$(api "repos/$r/rulesets/$id" 2>/dev/null) || cur='{}'
+  if [ "$(scope_of "$db" <<<"$cur")" = "$wscope" ] && rules_match "$want" "$(jq -c '.rules // []' <<<"$cur")"; then say "         read back: ok (ruleset $id)"
   else err "$r: ruleset '$name' ($id): read back differs"; fi
 }
 
@@ -294,10 +305,32 @@ self_test() {
   # a compliant ruleset matches whatever the order; a changed or missing rule does not
   rules_match "$got" "$(jq -c 'reverse' <<<"$got")"
   if rules_match "$got" "$(jq -c 'map(if .type == "pull_request" then .parameters.allowed_merge_methods = ["merge","squash"] else . end)' <<<"$got")" ||
-    rules_match "$got" "$(jq -c 'map(select(.type != "code_scanning"))' <<<"$got")"; then return 1; fi
+    rules_match "$got" "$(jq -c 'map(select(.type != "code_scanning"))' <<<"$got")" ||
+    rules_match "$got" "$(jq -c '. + [{"type":"creation"}]' <<<"$got")"; then return 1; fi
   # the tag ruleset of a repository without one: update and deletion only
   got=$(desired_rules "$(jq -c '.rulesets["tags: no move or delete"]' <<<"$w")" '["check"]' <<<'{}')
   [ "$got" = '[{"type":"update"},{"type":"deletion"}]' ]
+  # scope: refs/heads/<default branch> is ~DEFAULT_BRANCH; a bypass actor, another ref or evaluate mode is a change
+  got=$(jq -c '.rulesets.main | {enforcement: "active", target, bypass_actors: [], conditions: {ref_name: {include, exclude: []}}}' <<<"$w" | scope_of main)
+  [ "$(scope_of main <<<'{"enforcement":"active","target":"branch","bypass_actors":[],"conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]}}}')" = "$got" ]
+  [ "$(scope_of main <<<'{"enforcement":"active","target":"branch","bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}],"conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}}}')" != "$got" ]
+  [ "$(scope_of main <<<'{"enforcement":"evaluate","target":"branch","bypass_actors":[],"conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}}}')" != "$got" ]
+  [ "$(scope_of dev <<<'{"enforcement":"active","target":"branch","bypass_actors":[],"conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]}}}')" != "$got" ]
+  # settle: an equal value is ok, a different one a change, an unreadable one an error; plan never applies
+  MODE=plan CHANGES=0 ERRORS=0
+  settle t same '"a"' '"a"' : -- false >/dev/null; [ "$CHANGES" = 0 ]
+  settle t differs '"a"' '"b"' : -- false >/dev/null; [ "$CHANGES" = 1 ]; [ "$ERRORS" = 0 ]
+  settle t unreadable '"unreadable"' '"b"' : -- false >/dev/null; [ "$CHANGES" = 1 ]; [ "$ERRORS" = 1 ]
+  # the allowlist, on a stubbed API: the same entries in another order are ok, a missing or extra entry is a change
+  api() {
+    case $1 in */selected-actions) echo '{"github_owned_allowed":true,"verified_allowed":false,"patterns_allowed":["b@*","a@*"]}' ;;
+      *) echo '{"enabled":true,"allowed_actions":"selected","sha_pinning_required":true}' ;; esac | jq -r "$3"
+  }
+  local p='{"enabled":true,"allowed_actions":"selected","sha_pinning_required":true}'
+  CHANGES=0; actions_policy t repos/o/r "$p" '["a@*","b@*"]' >/dev/null; [ "$CHANGES" = 0 ]
+  actions_policy t repos/o/r "$p" '["a@*"]' >/dev/null; [ "$CHANGES" = 1 ]
+  actions_policy t repos/o/r "$p" '["a@*","b@*","c@*"]' >/dev/null; [ "$CHANGES" = 2 ]
+  actions_policy t repos/o/r '{"enabled":true,"allowed_actions":"all","sha_pinning_required":true}' '["a@*","b@*"]' >/dev/null; [ "$CHANGES" = 3 ]; [ "$ERRORS" = 1 ]
   say "self-test ok"
 }
 
