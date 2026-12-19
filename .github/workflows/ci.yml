@@ -215,6 +215,7 @@ jobs:
   # changelogs alone are light, every other change runs full CI, and a version that does not increase fails.
   # publish-npm: the publish step of publish-npm.yml with stubs of npm and pnpm: a package that is not on npm yet is
   # skipped, every other one publishes, and an npm error other than E404 fails.
+  # settings: the merges and comparisons of scripts/settings.sh on settings/github.yml, offline (yq of the runner).
   self-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -249,6 +250,9 @@ jobs:
       - if: ${{ !cancelled() }}
         name: publish-npm.yml skips packages that are not on npm yet
         run: bash test/publish-npm/run.sh
+      - if: ${{ !cancelled() }}
+        name: settings.sh reads settings/github.yml and compares rulesets and allowlists
+        run: bash scripts/settings.sh --self-test
 
   check:
     if: always()

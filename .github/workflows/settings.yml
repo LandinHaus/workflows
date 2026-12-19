@@ -1,0 +1,169 @@
+name: Settings
+
+# Settings as code (docs/ci-conventions.md): scripts/settings.sh compares settings/github.yml with the live settings of
+# the five owners. A pull request that changes either gets the plan in its job summary; the merge to main applies it;
+# every night a plan opens, updates or closes the one drift issue.
+# Two GitHub Apps, each installed on all five owners: the plan App can only read (its key is a repository secret, which
+# every branch of this repository can reach), the apply App can write and its key is a secret of the environment
+# `settings`, which only main deploys to. Each token covers all repositories of its owner on purpose: the script reads
+# every public repository to name those missing from settings/github.yml (zizmor github-app).
+on:
+  pull_request:
+    paths: [settings/**, scripts/settings.sh, .github/workflows/settings.yml]
+  push:
+    branches: [main]
+    paths: [settings/**, scripts/settings.sh, .github/workflows/settings.yml]
+  schedule:
+    - cron: '17 3 * * *' # 03:17 every night
+      timezone: Europe/Berlin
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  plan:
+    # Dependabot and fork pull requests get no secrets; their plan would only fail. Until the owner sets up the plan App,
+    # a pull request skips the plan; the nightly drift issue then says the plan did not run.
+    if: >-
+      github.event_name != 'push'
+      && (github.event_name != 'pull_request'
+          || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+              && vars.SETTINGS_PLAN_APP_CLIENT_ID != ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      report: ${{ steps.plan.outputs.report }}
+    env:
+      APP_CLIENT_ID: ${{ vars.SETTINGS_PLAN_APP_CLIENT_ID }}
+      APP_KEY: ${{ secrets.SETTINGS_PLAN_APP_PRIVATE_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: cedarloom
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: CedarLoom,
+                permission-administration: read, permission-actions: read,
+                permission-organization-administration: read, permission-members: read } # zizmor: ignore[github-app]
+      - id: rangefoundry
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: RangeFoundry,
+                permission-administration: read, permission-actions: read,
+                permission-organization-administration: read, permission-members: read } # zizmor: ignore[github-app]
+      - id: landinhaus
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: LandinHaus,
+                permission-administration: read, permission-actions: read,
+                permission-organization-administration: read, permission-members: read } # zizmor: ignore[github-app]
+      - id: filamend
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: filamend,
+                permission-administration: read, permission-actions: read,
+                permission-organization-administration: read, permission-members: read } # zizmor: ignore[github-app]
+      - id: eikelandin
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: eikelandin,
+                permission-administration: read, permission-actions: read } # zizmor: ignore[github-app]
+      - id: plan
+        name: Plan
+        env:
+          GH_TOKEN_CedarLoom: ${{ steps.cedarloom.outputs.token }}
+          GH_TOKEN_RangeFoundry: ${{ steps.rangefoundry.outputs.token }}
+          GH_TOKEN_LandinHaus: ${{ steps.landinhaus.outputs.token }}
+          GH_TOKEN_filamend: ${{ steps.filamend.outputs.token }}
+          GH_TOKEN_eikelandin: ${{ steps.eikelandin.outputs.token }}
+        # The report holds every line but `ok`; the step fails after writing it when the plan has errors.
+        run: |
+          rc=0
+          bash scripts/settings.sh plan > "$RUNNER_TEMP/plan.txt" || rc=$?
+          cat "$RUNNER_TEMP/plan.txt"
+          eof=EOF_$(openssl rand -hex 16)
+          { echo "report<<$eof"; { grep -vE '^  ok ' "$RUNNER_TEMP/plan.txt" || true; } | head -c 60000; echo; echo "$eof"; } >> "$GITHUB_OUTPUT"
+          { echo '## Settings plan'; echo; echo '```text'; { grep -vE '^  ok ' "$RUNNER_TEMP/plan.txt" || true; }; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+  # One open issue holds the newest drift: opened or updated when the nightly plan finds a change, an owner step or an
+  # error, or does not finish (an App lost its installation or key), and closed when it finds none.
+  drift:
+    needs: plan
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPORT: ${{ needs.plan.outputs.report }}
+        run: |
+          title='Settings drift'
+          issue=$(gh issue list --state open --search "in:title \"$title\"" --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -n 1)
+          if grep -qx 'changes: 0, owner steps: 0, errors: 0' <<<"$REPORT"; then
+            [ -z "$issue" ] || gh issue close "$issue" --comment "The plan of $RUN_URL finds no difference."
+            exit 0
+          fi
+          body="$RUNNER_TEMP/body.md"
+          [ -n "$REPORT" ] || REPORT="The plan did not finish: see the run's log (no plan App yet, or its token failed)."
+          { echo "The nightly settings plan ($RUN_URL) differs from settings/github.yml. A \`change\` is applied by merging a"
+            echo "pull request that changes settings/github.yml (to keep the live value, write it there); an \`owner\` line"
+            echo "needs the owner."; echo; echo '```text'; printf '%s\n' "$REPORT"; echo '```'; } > "$body"
+          if [ -n "$issue" ]; then gh issue edit "$issue" --body-file "$body"; else gh issue create --title "$title" --body-file "$body"; fi
+
+  apply:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    environment: settings
+    timeout-minutes: 20
+    concurrency:
+      group: settings-apply
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      APP_CLIENT_ID: ${{ vars.SETTINGS_APPLY_APP_CLIENT_ID }}
+      APP_KEY: ${{ secrets.SETTINGS_APPLY_APP_PRIVATE_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: cedarloom
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: CedarLoom,
+                permission-administration: write, permission-actions: read,
+                permission-organization-administration: write, permission-members: read } # zizmor: ignore[github-app]
+      - id: rangefoundry
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: RangeFoundry,
+                permission-administration: write, permission-actions: read,
+                permission-organization-administration: write, permission-members: read } # zizmor: ignore[github-app]
+      - id: landinhaus
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: LandinHaus,
+                permission-administration: write, permission-actions: read,
+                permission-organization-administration: write, permission-members: read } # zizmor: ignore[github-app]
+      - id: filamend
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: filamend,
+                permission-administration: write, permission-actions: read,
+                permission-organization-administration: write, permission-members: read } # zizmor: ignore[github-app]
+      - id: eikelandin
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with: { client-id: '${{ env.APP_CLIENT_ID }}', private-key: '${{ env.APP_KEY }}', owner: eikelandin,
+                permission-administration: write, permission-actions: read } # zizmor: ignore[github-app]
+      - name: Apply
+        env:
+          GH_TOKEN_CedarLoom: ${{ steps.cedarloom.outputs.token }}
+          GH_TOKEN_RangeFoundry: ${{ steps.rangefoundry.outputs.token }}
+          GH_TOKEN_LandinHaus: ${{ steps.landinhaus.outputs.token }}
+          GH_TOKEN_filamend: ${{ steps.filamend.outputs.token }}
+          GH_TOKEN_eikelandin: ${{ steps.eikelandin.outputs.token }}
+        run: |
+          rc=0
+          bash scripts/settings.sh apply > "$RUNNER_TEMP/apply.txt" || rc=$?
+          cat "$RUNNER_TEMP/apply.txt"
+          { echo '## Settings apply'; echo; echo '```text'; { grep -vE '^  ok ' "$RUNNER_TEMP/apply.txt" || true; }; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"

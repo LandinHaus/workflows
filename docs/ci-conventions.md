@@ -143,7 +143,7 @@ Outputs, set when the run created a release. On a run without one, `released` is
 | `tag` | tag of the release, of the root package when it released, else of the first path in release-please's `paths_released` |
 | `version` | version of that release, for example `1.2.3` |
 
-Secret `RELEASE_APP_PRIVATE_KEY`, passed by name: the App's private key. The job runs in the environment `release`, so it reads the key and the variable `RELEASE_APP_CLIENT_ID` from that environment (checklist step 4). A caller passes `app-client-id` only for an App whose client ID is kept elsewhere.
+Secret `RELEASE_APP_PRIVATE_KEY`, passed by name: the App's private key. The job runs in the environment `release`, so it reads the key and the variable `RELEASE_APP_CLIENT_ID` from that environment (checklist step 2). A caller passes `app-client-id` only for an App whose client ID is kept elsewhere.
 
 ```yaml
 jobs:
@@ -423,7 +423,7 @@ This repository's `ci.yml` runs `test/publish-npm/run.sh`, which reads the steps
 - The Pages build gates no merge: `needs` of `check` names only jobs of `ci.yml`.
 - `pages.yml` sets no `concurrency`: the caller owns it. A deploy is never canceled; a newer run waits, and a newer waiting run replaces an older one.
 - A deploy runs only while its build is current. The deploy job reads `main`'s head and the newest release by the same `tag-pattern` and `include-prereleases` rule as the build. When either changed since the build, it skips `deploy-pages` with a notice, so an older build never replaces a newer site, as when an older run is re-run. The next Pages run deploys. A change that starts no Release run, such as a pin merge made with `GITHUB_TOKEN` or a release published by hand, waits for it or for a manual run. While pushes to `main` come faster than a build and deploy, each run skips, and the last one deploys.
-- Repository settings the owner sets: Pages source "GitHub Actions" and the `github-pages` environment with deployment branch `main` only (checklist step 4).
+- Repository settings: the owner sets the Pages source "GitHub Actions" (checklist step 2); `settings/github.yml` limits the `github-pages` environment to the deployment branch `main`.
 - The caller job grants `contents: read`, `pages: write` and `id-token: write`; the build job keeps `contents: read`, and only the deploy job, which runs no repository code, holds `pages: write` and `id-token: write`, beside `contents: read` for its freshness check. A pull request run skips the deploy job, so it still builds where its token is read-only, as for a fork (expected from GitHub's documentation, not yet observed; the first deploy through the called workflow is not yet observed either).
 - The `workflow_run` trigger draws zizmor's `dangerous-triggers` finding in the caller; the template ignores it on that line, since the called workflow reads nothing of the triggering run.
 
@@ -436,25 +436,46 @@ An owner or repository with the Actions policy `selected` and SHA pinning requir
 - the third-party actions used inside the shared workflows: `zizmorcore/zizmor-action@*`, `amannn/action-semantic-pull-request@*`, `dependabot/fetch-metadata@*`, `pnpm/action-setup@*`, `googleapis/release-please-action@*`
 - the third-party actions of the templates the repository uses: `re-actors/alls-green@*`, `ossf/scorecard-action@*`, and `dorny/paths-filter@*` where an area filter runs
 
+## Settings as code
+
+`settings/github.yml` holds the GitHub settings of the public repositories of the five owners, and `scripts/settings.sh` compares it with the live settings. The workflow `settings.yml` runs it:
+
+- on a pull request that changes the file, the script or the workflow: `plan`, whose job summary lists every `change` the merge would make, with the value now and the value wanted;
+- after the merge to `main`: `apply`, in the environment `settings`, which sets each change and reads it back;
+- every night: `plan`, which opens or updates the one open issue `Settings drift`, and closes it when nothing differs. To keep a value someone changed by hand, write it into the file; else the next merge sets it back.
+
+The file has `defaults` for every repository, `repos` with what a repository adds or overrides (its allowlist entries beyond the default four, its environments and their deployment branches, `required_checks`), `orgs` and `org_defaults`. It manages:
+
+| Scope | Settings |
+|---|---|
+| repository | merge methods (squash only, title as commit, branch deleted), auto-merge, issues on, wiki and classic projects off, secret scanning with push protection, Dependabot alerts and security updates, private vulnerability reporting, immutable releases, CodeQL default setup off (advanced setup), workflow token read only, fork approval for first-time contributors, Actions policy `selected` with SHA pinning and the allowlist, the rulesets `main` and `tags: no move or delete`, the environments' deployment branches |
+| organization | Actions policy `selected` with SHA pinning and an allowlist that is the union of its repositories' allowlists, so a new repository starts fenced in (the policy covers the organization's private repositories too); workflow token; fork approval; immutable releases for all repositories |
+| read only (`owner` lines) | 2FA required, members, outside collaborators, public repositories missing from the file |
+
+A ruleset counts as in place when it is active, covers the file's refs (`refs/heads/<default branch>` reads as `~DEFAULT_BRANCH`), has the file's bypass actors (none unless the file names some), and holds each rule type with each parameter the file names; parameters GitHub adds, rules of other types and other rulesets stay. It does not manage labels (CedarLoom's setup creates them), secrets and variables, the Pages source, private repositories or forks. GitHub Free has no organization rulesets (`403 Upgrade to GitHub Team`), so rulesets stay per repository. The API cannot require 2FA, so the script only reports it.
+
+The plan does not check that an allowlist still covers the actions a repository's workflows use: a pull request that drops an entry shows `allowlist removes`, and after the merge that repository's CI fails with "not allowed" until the entry is back. Nor does it wait for preconditions: a repository goes into the file only once its `check` and CodeQL have passed (checklist step 3).
+
+Run it by hand with `bash scripts/settings.sh plan [owner|owner/repo ...]` (needs `gh`, `jq` and `yq`; it uses the gh login), and `bash scripts/settings.sh --self-test` offline.
+
+Two GitHub Apps, each installed on all five owners with access to all repositories, give the workflow its tokens; each token asks only for the permissions below:
+
+| App | Repository permissions | Organization permissions | Key and client ID |
+|---|---|---|---|
+| plan (read) | Administration: read, Actions: read, Metadata: read | Administration: read, Members: read | repository secret `SETTINGS_PLAN_APP_PRIVATE_KEY`, variable `SETTINGS_PLAN_APP_CLIENT_ID` |
+| apply (write) | Administration: write, Actions: read, Metadata: read | Administration: write, Members: read | secret `SETTINGS_APPLY_APP_PRIVATE_KEY` and variable `SETTINGS_APPLY_APP_CLIENT_ID` of the environment `settings` |
+
+The environment `settings` deploys from `main` only, so the write key never reaches a pull request. GitHub creates an environment without branch limits, so the owner creates `settings` with the deployment branch `main` and reads it back before adding its secret. The read key is a repository secret: a branch of this repository can read it and with it read the settings, not change them. Accepted risk, as in What agents must not change: a token that can merge a pull request here can also change settings through this file.
+
 ## Checklist for a new public repository
 
-1. Set the repository settings by hand, and read each back:
-   - merge methods, squash only: `gh api -X PATCH repos/<owner>/<repo> -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false -F delete_branch_on_merge=true -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=BLANK`, check with `gh api repos/<owner>/<repo> --jq '{allow_squash_merge,allow_merge_commit,allow_rebase_merge,delete_branch_on_merge,squash_merge_commit_title,squash_merge_commit_message}'`
-   - Actions policy `selected` with SHA pinning required: `gh api -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=true -f allowed_actions=selected -F sha_pinning_required=true`, check with `gh api repos/<owner>/<repo>/actions/permissions`
-   - allowlist (section Allowlist), after the policy: `gh api -X PUT repos/<owner>/<repo>/actions/permissions/selected-actions -F github_owned_allowed=true -f 'patterns_allowed[]=re-actors/alls-green@*'`, one `-f 'patterns_allowed[]=<entry>'` per entry, check with `gh api repos/<owner>/<repo>/actions/permissions/selected-actions`. GitHub answers `409 Conflict` while the repository's policy is not `selected`, so set the policy first.
-   - workflow token defaults, read only and no approvals: `gh api -X PUT repos/<owner>/<repo>/actions/permissions/workflow -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false`, check with `gh api repos/<owner>/<repo>/actions/permissions/workflow`
-   - fork pull request approval for first-time contributors: `gh api -X PUT repos/<owner>/<repo>/actions/permissions/fork-pr-contributor-approval -f approval_policy=first_time_contributors`, check with `gh api repos/<owner>/<repo>/actions/permissions/fork-pr-contributor-approval --jq .approval_policy`
-2. Set the three security fields, and read each back:
-   - private vulnerability reporting on: `gh api -X PUT repos/<owner>/<repo>/private-vulnerability-reporting`, check with `gh api repos/<owner>/<repo>/private-vulnerability-reporting`
-   - immutable releases on: `gh api -X PUT repos/<owner>/<repo>/immutable-releases`, check with `gh api repos/<owner>/<repo>/immutable-releases`
-   - CodeQL default setup off: `gh api -X PATCH repos/<owner>/<repo>/code-scanning/default-setup -f state=not-configured`, check with `gh api repos/<owner>/<repo>/code-scanning/default-setup --jq .state`
-3. Copy the templates, except `pin-auto-merge.yml`, and `pages.yml` only into a repository with a site; set the release SHA (section Pins and versions).
-4. A repository that releases: create the environment `release` with deployment branch `main` only, set in it the variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY` of its owner's release GitHub App (the job of `release-please.yml`, which the release templates call, runs in it), and add `release-please-config.json` and `.release-please-manifest.json`. A repository with a site also sets the Pages source "GitHub Actions" (Settings, Pages) and limits the environment `github-pages` to the deployment branch `main` (Settings, Environments), and reads both back: `gh api repos/<owner>/<repo>/pages --jq .build_type` prints `workflow`, and `gh api repos/<owner>/<repo>/environments/github-pages/deployment-branch-policies --jq '[.branch_policies[].name]'` prints `["main"]`.
-5. Open the first pull request. Once `check` has reported, add the ruleset of the default branch in the repository's settings (Rules, Rulesets): restrict deletions, block force pushes, require linear history and signed commits, require a pull request with squash as the only merge method and conversation resolution, require the status check `check` (source GitHub Actions) and require code scanning results from CodeQL. Check with `gh api repos/<owner>/<repo>/rules/branches/main --jq '[.[] | {type, parameters}]'`: it lists `deletion`, `non_fast_forward`, `required_linear_history`, `required_signatures`, `pull_request` with `allowed_merge_methods` `["squash"]` and `required_review_thread_resolution` `true`, `required_status_checks` with the context `check` and `integration_id` `15368`, and `code_scanning` with the tool `CodeQL`. Then turn on "Allow auto-merge" (`gh api -X PATCH repos/<owner>/<repo> -F allow_auto_merge=true`, check with `gh api repos/<owner>/<repo> --jq .allow_auto_merge`) and copy `pin-auto-merge.yml`.
+1. Copy the templates, except `pin-auto-merge.yml`, and `pages.yml` only into a repository with a site; set the release SHA (section Pins and versions).
+2. A repository that releases: add `release-please-config.json` and `.release-please-manifest.json`, create the environment `release` with the deployment branch `main` only (an environment GitHub creates allows every branch), read it back with `gh api repos/<owner>/<repo>/environments/release/deployment-branch-policies --jq '[.branch_policies[].name]'` (prints `["main"]`), and only then set in it the variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY` of its owner's release GitHub App (the job of `release-please.yml`, which the release templates call, runs in it). A repository with a site also sets the Pages source "GitHub Actions" (Settings, Pages); `gh api repos/<owner>/<repo>/pages --jq .build_type` prints `workflow`.
+3. Open the first pull request. Once its `check` and CodeQL have passed, add the repository to `repos` in `settings/github.yml` by a pull request of this repository: the allowlist entries its workflows use beyond the defaults (section Allowlist), and its environments (`release`, `github-pages`, `npm`) with the deployment branch `main`. The plan of that pull request lists every setting it changes; the merge applies them, with the default-branch ruleset that requires `check` and CodeQL, and auto-merge. Then copy `pin-auto-merge.yml`.
 
 ## Private repositories
 
-Private repositories are set from the same checklist. On GitHub Free a private repository has no rulesets, so CI reports and cannot block a merge, and CodeQL, dependency review and secret scanning do not run. A private repository differs from the templates in two places:
+Private repositories are not in `settings/github.yml`: the owner sets the `defaults` of that file by hand, without rulesets. On GitHub Free a private repository has no rulesets, so CI reports and cannot block a merge, and CodeQL, dependency review and secret scanning do not run. A private repository differs from the templates in two places:
 
 - `ci.yml` calls `gates.yml` with `dependency-review: false` and has no `codeql` job: without GitHub Code Security, dependency review fails its job and the CodeQL upload fails, so `check` would stay red.
 - No `pin-auto-merge.yml`: without a ruleset there is no required check for auto-merge to wait for.
@@ -472,7 +493,7 @@ Each private repository writes this deviation down with its substitute gates:
 
 ## What agents must not change
 
-The agents' gh token on the owner's machine carries the `workflow` scope, so an agent can push a change under `.github/workflows/` and the files the workflows run. An agent pushes such a change only to a branch, opens a pull request and leaves the review and merge to the owner ([the handbook's decision 0015](https://github.com/LandinHaus/handbook/blob/main/docs/decisions/0015-shared-ci-workflows.md)). These are rules the agents follow, not GitHub controls: the ruleset requires no approving review, so the token could merge its own pull request once `check` is green, and a repository without a ruleset takes a push to `main`. Accepted risk: a pushed branch and a same-repository pull request run their own workflow files, with the permissions they ask for, before that review. Agents do not change rulesets, the Actions policy, the allowlist or repository settings; the owner changes them by the steps of the checklist.
+The agents' gh token on the owner's machine carries the `workflow` scope, so an agent can push a change under `.github/workflows/` and the files the workflows run. An agent pushes such a change only to a branch, opens a pull request and leaves the review and merge to the owner ([the handbook's decision 0015](https://github.com/LandinHaus/handbook/blob/main/docs/decisions/0015-shared-ci-workflows.md)). These are rules the agents follow, not GitHub controls: the ruleset requires no approving review, so the token could merge its own pull request once `check` is green, and a repository without a ruleset takes a push to `main`. Accepted risk: a pushed branch and a same-repository pull request run their own workflow files, with the permissions they ask for, before that review. Agents do not change rulesets, the Actions policy, the allowlist or repository settings directly; they propose a change to `settings/github.yml` in a pull request, and the owner's merge applies it (section Settings as code).
 
 ## Product-side tools the gates assume
 
