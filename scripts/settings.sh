@@ -23,7 +23,9 @@ jq -e '(.orgs // {} | keys | all(test("^[A-Za-z0-9-]+$"))) and (.repos | keys | 
   and (.repos | keys | all(test("/[.]+$") | not))' <<<"$STATE" >/dev/null ||
   { echo "settings.sh: $FILE names an owner or repository that is not a plain GitHub name" >&2; exit 2; }
 
-MODE="" OWNER="" CHANGES=0 OWNER_STEPS=0 ERRORS=0
+MODE="" OWNER="" SCOPE="" CHANGES=0 OWNER_STEPS=0 ERRORS=0
+# in_scope <owner|owner/repo>: the run covers it (no arguments cover everything; an owner covers its repositories).
+in_scope() { local a; [ -z "$SCOPE" ] && return 0; for a in $SCOPE; do case $1 in "$a" | "$a"/*) return 0 ;; esac; done; return 1; }
 say() { printf '%s\n' "$*"; }
 err() { say "  ERROR  $*"; ERRORS=$((ERRORS + 1)); }
 
@@ -40,6 +42,20 @@ api_body() { api -X "$1" "$2" --input - <<<"$3"; }
 read_json() {
   local out
   out=$(api "$1" --jq "($2) | tojson" 2>/dev/null) && out=$(jq -cS . <<<"$out" 2>/dev/null) && [ -n "$out" ] || out='"unreadable"'
+  printf '%s' "$out"
+}
+# read_repo <repo> <jq filter>: the repository settings by their REST names, read through GraphQL: REST shows the merge
+# settings only to a token with contents write (docs: Get a repository), and the plan token only reads.
+REPO_FIELDS='{"allow_auto_merge":"autoMergeAllowed","allow_merge_commit":"mergeCommitAllowed","allow_rebase_merge":"rebaseMergeAllowed",
+  "allow_squash_merge":"squashMergeAllowed","delete_branch_on_merge":"deleteBranchOnMerge","has_issues":"hasIssuesEnabled",
+  "has_projects":"hasProjectsEnabled","has_wiki":"hasWikiEnabled","squash_merge_commit_message":"squashMergeCommitMessage",
+  "squash_merge_commit_title":"squashMergeCommitTitle"}'
+read_repo() {
+  local out query
+  query="query(\$o: String!, \$n: String!) { repository(owner: \$o, name: \$n) { $(jq -r '[.[]] | join(" ")' <<<"$REPO_FIELDS") } }"
+  out=$(api graphql -f query="$query" -f o="${1%%/*}" -f n="${1#*/}" \
+    --jq "(.data.repository as \$x | $REPO_FIELDS | map_values(\$x[.]) | $2) | tojson" 2>/dev/null) &&
+    out=$(jq -cS . <<<"$out" 2>/dev/null) && [ -n "$out" ] || out='"unreadable"'
   printf '%s' "$out"
 }
 # read_flag <path>: true when GET answers 2xx, false on 404, else "unreadable" (endpoints that answer 204 or 404).
@@ -119,6 +135,29 @@ actions_policy() {
   fi
   if [ "$(read_json "$base/actions/permissions" "$filter")" = "$wantp" ]; then say "         read back: ok"
   else err "$scope: Actions policy read back $(read_json "$base/actions/permissions" "$filter")"; fi
+}
+
+# org_gate <repo>: 0 while the repository's organization is on `selected`; 1 in a plan that also plans the organization
+# (its change shows above); else 2 with an error, since the repository would read an allowlist nobody set.
+org_gate() {
+  local o=${1%%/*} have
+  have=$(read_json "orgs/$o/actions/permissions" '.allowed_actions')
+  [ "$have" = '"selected"' ] && return 0
+  [ "$MODE" = plan ] && [ "$have" != '"unreadable"' ] && in_scope "$o" && return 1
+  err "$1: Actions policy: the organization's policy is $have, not selected; plan or apply the organization first"
+  return 2
+}
+# allowlist_covered <repo> <allowlist JSON>: the allowlist the repository reads (its organization's) allows GitHub-owned
+# actions, not every verified creator, and holds every entry; else an error, since that CI would fail with "not allowed"
+# or the list is wider than the file.
+allowlist_covered() {
+  local have missing
+  have=$(read_json "repos/$1/actions/permissions/selected-actions" "$ALLOWED")
+  [ "$have" = '"unreadable"' ] && { err "$1: allowlist: cannot read it"; return 0; }
+  missing=$(jq -nr --argjson h "$have" --argjson w "$2" '($w - ($h.patterns_allowed // []))
+    + (if $h.github_owned_allowed == true then [] else ["GitHub-owned actions"] end)
+    + (if $h.verified_allowed == false then [] else ["(verified creators are allowed)"] end) | join(" ")')
+  if [ -z "$missing" ]; then say "  ok     allowlist (set by the organization)"; else err "$1: the organization allowlist lacks $missing"; fi
 }
 
 # desired_rules <ruleset want> <required checks JSON>: stdin the live ruleset (or {}), stdout the rules it must hold:
@@ -219,7 +258,8 @@ check_repo() {
   local r=$1 w keys
   w=$(repo_want "$r")
   keys=$(jq -r '.repo | keys | join(",")' <<<"$w")
-  ensure "$r" "repository settings" "repos/$r" "{$keys}" "$(jq -c .repo <<<"$w")" api_body PATCH "repos/$r" "$(jq -c .repo <<<"$w")"
+  settle "$r" "repository settings" "$(read_repo "$r" "{$keys}")" "$(jq -c .repo <<<"$w")" \
+    "read_repo $(printf %q "$r") $(printf %q "{$keys}")" -- api_body PATCH "repos/$r" "$(jq -c .repo <<<"$w")"
   ensure_flag "$r" "Dependabot alerts" "repos/$r/vulnerability-alerts" "$(jq -r .vulnerability_alerts <<<"$w")"
   keys=$(jq -r '.security_and_analysis | keys | map("\(.): .security_and_analysis.\(.).status") | join(",")' <<<"$w")
   ensure "$r" "security and analysis" "repos/$r" "{$keys}" "$(jq -c '.security_and_analysis' <<<"$w")" \
@@ -232,7 +272,20 @@ check_repo() {
     "$(jq -c .workflow_token <<<"$w")" api_body PUT "repos/$r/actions/permissions/workflow" "$(jq -c .workflow_token <<<"$w")"
   ensure "$r" "fork pull request approval" "repos/$r/actions/permissions/fork-pr-contributor-approval" '.approval_policy' \
     "$(jq -c .fork_approval <<<"$w")" api -X PUT "repos/$r/actions/permissions/fork-pr-contributor-approval" -f approval_policy="$(jq -r .fork_approval <<<"$w")"
-  actions_policy "$r" "repos/$r" "$(jq -c .actions <<<"$w")" "$(jq -c .allowlist <<<"$w")"
+  if jq -e --arg o "${r%%/*}" '.orgs | has($o)' <<<"$STATE" >/dev/null; then
+    # Under the organization's `selected` policy GitHub answers 409 to a repository allowlist ("already set at the
+    # organization"), and the repository reads the organization's list: check that it covers the repository's entries.
+    local gate=0
+    org_gate "$r" || gate=$?
+    if [ "$gate" -lt 2 ]; then
+      ensure "$r" "Actions policy" "repos/$r/actions/permissions" "$POLICY" "$(jq -c .actions <<<"$w")" \
+        api_body PUT "repos/$r/actions/permissions" "$(jq -c .actions <<<"$w")"
+    fi
+    if [ "$gate" -eq 0 ]; then allowlist_covered "$r" "$(jq -c .allowlist <<<"$w")"
+    elif [ "$gate" -eq 1 ]; then say "  wait   allowlist: the organization's, checked once its policy is selected"; fi
+  else
+    actions_policy "$r" "repos/$r" "$(jq -c .actions <<<"$w")" "$(jq -c .allowlist <<<"$w")"
+  fi
   local name # names hold spaces: read them from fd 3, so nothing in the loop reads its input
   while IFS= read -r name <&3; do
     ruleset "$r" "$name" "$(jq -c --arg n "$name" '.rulesets[$n]' <<<"$w")" "$(jq -c .required_checks <<<"$w")"
@@ -333,6 +386,24 @@ self_test() {
   actions_policy t repos/o/r "$p" '["a@*"]' >/dev/null; [ "$CHANGES" = 1 ]
   actions_policy t repos/o/r "$p" '["a@*","b@*","c@*"]' >/dev/null; [ "$CHANGES" = 2 ]
   actions_policy t repos/o/r '{"enabled":true,"allowed_actions":"all","sha_pinning_required":true}' '["a@*","b@*"]' >/dev/null; [ "$CHANGES" = 3 ]; [ "$ERRORS" = 1 ]
+  # every repository setting of the file has a GraphQL field to read it by
+  jq -e --argjson f "$REPO_FIELDS" '[.defaults.repo, (.repos[] | .repo // {})] | map(keys[]) | all(. as $k | $f | has($k))' <<<"$STATE" >/dev/null
+  # an organization's repository: covered by the organization's list, or an error naming what it lacks
+  ERRORS=0; allowlist_covered o/r '["a@*"]' >/dev/null; [ "$ERRORS" = 0 ]
+  [ "$(allowlist_covered o/r '["a@*","c@*"]')" = "  ERROR  o/r: the organization allowlist lacks c@*" ]
+  # shellcheck disable=SC2329 # called by allowlist_covered
+  api() { echo '{"github_owned_allowed":false,"verified_allowed":true,"patterns_allowed":["a@*"]}' | jq -r "$3"; }
+  [ "$(allowlist_covered o/r '["a@*"]')" = "  ERROR  o/r: the organization allowlist lacks GitHub-owned actions (verified creators are allowed)" ]
+  # the organization gate: selected passes; otherwise a plan of the organization waits, anything else is an error
+  local rc
+  api() { echo '{"allowed_actions":"selected"}' | jq -r "$3"; }
+  ERRORS=0; org_gate o/r; [ "$ERRORS" = 0 ]
+  api() { echo '{"allowed_actions":"all"}' | jq -r "$3"; }
+  SCOPE="" MODE=plan; rc=0; org_gate o/r || rc=$?; [ "$rc" = 1 ]; [ "$ERRORS" = 0 ]
+  SCOPE="o/r"; rc=0; org_gate o/r >/dev/null || rc=$?; [ "$rc" = 2 ]; [ "$ERRORS" = 1 ]
+  SCOPE="" MODE=apply; rc=0; org_gate o/r >/dev/null || rc=$?; [ "$rc" = 2 ]; [ "$ERRORS" = 2 ]
+  api() { return 1; }
+  MODE=plan; rc=0; org_gate o/r >/dev/null || rc=$?; [ "$rc" = 2 ]; [ "$ERRORS" = 3 ]
   say "self-test ok"
 }
 
@@ -343,7 +414,6 @@ case ${1:-} in
 esac
 # Optional arguments narrow the run: an owner covers its organization settings and repositories, owner/repo one repository.
 SCOPE="$*"
-in_scope() { local a; [ -z "$SCOPE" ] && return 0; for a in $SCOPE; do case $1 in "$a" | "$a"/*) return 0 ;; esac; done; return 1; }
 
 for OWNER in $(jq -r '[(.orgs | keys[]), (.repos | keys[] | split("/")[0])] | unique[]' <<<"$STATE"); do
   repos=$(jq -r --arg o "$OWNER" '.repos | keys[] | select(startswith($o + "/"))' <<<"$STATE")
