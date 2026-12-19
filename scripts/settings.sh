@@ -385,6 +385,8 @@ self_test() {
   SCOPE="" MODE=plan; rc=0; org_gate o/r || rc=$?; [ "$rc" = 1 ]; [ "$ERRORS" = 0 ]
   SCOPE="o/r"; rc=0; org_gate o/r >/dev/null || rc=$?; [ "$rc" = 2 ]; [ "$ERRORS" = 1 ]
   SCOPE="" MODE=apply; rc=0; org_gate o/r >/dev/null || rc=$?; [ "$rc" = 2 ]; [ "$ERRORS" = 2 ]
+  api() { return 1; }
+  MODE=plan; rc=0; org_gate o/r >/dev/null || rc=$?; [ "$rc" = 2 ]; [ "$ERRORS" = 3 ]
   say "self-test ok"
 }
 
