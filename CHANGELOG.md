@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.15.0](https://github.com/LandinHaus/workflows/compare/v0.14.2...v0.15.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **gates:** drop checks with no real catch, skip pull request jobs on other events ([#104](https://github.com/LandinHaus/workflows/issues/104))
+
+### Features
+
+* **gates:** restore actionlint and the em dash and emoji check in one job ([#105](https://github.com/LandinHaus/workflows/issues/105)) ([54256ba](https://github.com/LandinHaus/workflows/commit/54256bad5c3e09f1374d5f2ac38129836b7bb81c))
+
+
+### Refactoring
+
+* **gates:** drop checks with no real catch, skip pull request jobs on other events ([#104](https://github.com/LandinHaus/workflows/issues/104)) ([14df4ae](https://github.com/LandinHaus/workflows/commit/14df4aef917f46751cce5869173312c5f395c112))
+
 ## [0.14.2](https://github.com/LandinHaus/workflows/compare/v0.14.1...v0.14.2) (2026-12-18)
 
 
