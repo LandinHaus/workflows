@@ -316,6 +316,7 @@ self_test() {
   [ "$(scope_of main <<<'{"enforcement":"active","target":"branch","bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}],"conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}}}')" != "$got" ]
   [ "$(scope_of main <<<'{"enforcement":"evaluate","target":"branch","bypass_actors":[],"conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}}}')" != "$got" ]
   [ "$(scope_of dev <<<'{"enforcement":"active","target":"branch","bypass_actors":[],"conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]}}}')" != "$got" ]
+  [ "$(scope_of main <<<'{"enforcement":"active","target":"branch","bypass_actors":[],"conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":["refs/heads/main"]}}}')" != "$got" ]
   # settle: an equal value is ok, a different one a change, an unreadable one an error; plan never applies
   MODE=plan CHANGES=0 ERRORS=0
   settle t same '"a"' '"a"' : -- false >/dev/null; [ "$CHANGES" = 0 ]
@@ -328,6 +329,7 @@ self_test() {
   }
   local p='{"enabled":true,"allowed_actions":"selected","sha_pinning_required":true}'
   CHANGES=0; actions_policy t repos/o/r "$p" '["a@*","b@*"]' >/dev/null; [ "$CHANGES" = 0 ]
+  actions_policy t repos/o/r "$p" '["b@*","a@*"]' >/dev/null; [ "$CHANGES" = 0 ]
   actions_policy t repos/o/r "$p" '["a@*"]' >/dev/null; [ "$CHANGES" = 1 ]
   actions_policy t repos/o/r "$p" '["a@*","b@*","c@*"]' >/dev/null; [ "$CHANGES" = 2 ]
   actions_policy t repos/o/r '{"enabled":true,"allowed_actions":"all","sha_pinning_required":true}' '["a@*","b@*"]' >/dev/null; [ "$CHANGES" = 3 ]; [ "$ERRORS" = 1 ]
