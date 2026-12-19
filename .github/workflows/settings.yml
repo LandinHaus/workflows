@@ -22,11 +22,13 @@ permissions: {}
 
 jobs:
   plan:
-    # Dependabot and fork pull requests get no secrets; their plan would only fail.
+    # Dependabot and fork pull requests get no secrets; their plan would only fail. Until the owner sets up the plan App,
+    # a pull request skips the plan; the nightly drift issue then says the plan did not run.
     if: >-
       github.event_name != 'push'
       && (github.event_name != 'pull_request'
-          || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'))
+          || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+              && vars.SETTINGS_PLAN_APP_CLIENT_ID != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -105,7 +107,7 @@ jobs:
             exit 0
           fi
           body="$RUNNER_TEMP/body.md"
-          [ -n "$REPORT" ] || REPORT="The plan did not finish: see the run's log."
+          [ -n "$REPORT" ] || REPORT="The plan did not finish: see the run's log (no plan App yet, or its token failed)."
           { echo "The nightly settings plan ($RUN_URL) differs from settings/github.yml. A \`change\` is applied by merging a"
             echo "pull request that changes settings/github.yml (to keep the live value, write it there); an \`owner\` line"
             echo "needs the owner."; echo; echo '```text'; printf '%s\n' "$REPORT"; echo '```'; } > "$body"
