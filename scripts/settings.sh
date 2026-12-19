@@ -44,6 +44,20 @@ read_json() {
   out=$(api "$1" --jq "($2) | tojson" 2>/dev/null) && out=$(jq -cS . <<<"$out" 2>/dev/null) && [ -n "$out" ] || out='"unreadable"'
   printf '%s' "$out"
 }
+# read_repo <repo> <jq filter>: the repository settings by their REST names, read through GraphQL: REST shows the merge
+# settings only to a token with contents write (docs: Get a repository), and the plan token only reads.
+REPO_FIELDS='{"allow_auto_merge":"autoMergeAllowed","allow_merge_commit":"mergeCommitAllowed","allow_rebase_merge":"rebaseMergeAllowed",
+  "allow_squash_merge":"squashMergeAllowed","delete_branch_on_merge":"deleteBranchOnMerge","has_issues":"hasIssuesEnabled",
+  "has_projects":"hasProjectsEnabled","has_wiki":"hasWikiEnabled","squash_merge_commit_message":"squashMergeCommitMessage",
+  "squash_merge_commit_title":"squashMergeCommitTitle"}'
+read_repo() {
+  local out query
+  query="query(\$o: String!, \$n: String!) { repository(owner: \$o, name: \$n) { $(jq -r '[.[]] | join(" ")' <<<"$REPO_FIELDS") } }"
+  out=$(api graphql -f query="$query" -f o="${1%%/*}" -f n="${1#*/}" \
+    --jq "(.data.repository as \$x | $REPO_FIELDS | map_values(\$x[.]) | $2) | tojson" 2>/dev/null) &&
+    out=$(jq -cS . <<<"$out" 2>/dev/null) && [ -n "$out" ] || out='"unreadable"'
+  printf '%s' "$out"
+}
 # read_flag <path>: true when GET answers 2xx, false on 404, else "unreadable" (endpoints that answer 204 or 404).
 read_flag() {
   local out
@@ -244,7 +258,8 @@ check_repo() {
   local r=$1 w keys
   w=$(repo_want "$r")
   keys=$(jq -r '.repo | keys | join(",")' <<<"$w")
-  ensure "$r" "repository settings" "repos/$r" "{$keys}" "$(jq -c .repo <<<"$w")" api_body PATCH "repos/$r" "$(jq -c .repo <<<"$w")"
+  settle "$r" "repository settings" "$(read_repo "$r" "{$keys}")" "$(jq -c .repo <<<"$w")" \
+    "read_repo $(printf %q "$r") $(printf %q "{$keys}")" -- api_body PATCH "repos/$r" "$(jq -c .repo <<<"$w")"
   ensure_flag "$r" "Dependabot alerts" "repos/$r/vulnerability-alerts" "$(jq -r .vulnerability_alerts <<<"$w")"
   keys=$(jq -r '.security_and_analysis | keys | map("\(.): .security_and_analysis.\(.).status") | join(",")' <<<"$w")
   ensure "$r" "security and analysis" "repos/$r" "{$keys}" "$(jq -c '.security_and_analysis' <<<"$w")" \
@@ -371,6 +386,8 @@ self_test() {
   actions_policy t repos/o/r "$p" '["a@*"]' >/dev/null; [ "$CHANGES" = 1 ]
   actions_policy t repos/o/r "$p" '["a@*","b@*","c@*"]' >/dev/null; [ "$CHANGES" = 2 ]
   actions_policy t repos/o/r '{"enabled":true,"allowed_actions":"all","sha_pinning_required":true}' '["a@*","b@*"]' >/dev/null; [ "$CHANGES" = 3 ]; [ "$ERRORS" = 1 ]
+  # every repository setting of the file has a GraphQL field to read it by
+  jq -e --argjson f "$REPO_FIELDS" '[.defaults.repo, (.repos[] | .repo // {})] | map(keys[]) | all(. as $k | $f | has($k))' <<<"$STATE" >/dev/null
   # an organization's repository: covered by the organization's list, or an error naming what it lacks
   ERRORS=0; allowlist_covered o/r '["a@*"]' >/dev/null; [ "$ERRORS" = 0 ]
   [ "$(allowlist_covered o/r '["a@*","c@*"]')" = "  ERROR  o/r: the organization allowlist lacks c@*" ]
