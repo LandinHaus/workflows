@@ -82,9 +82,8 @@ defaults:
 # Organization settings. Each organization's Actions policy is `selected` with SHA pinning, and its allowlist is the
 # union of its repositories' allowlists below, so a new repository starts fenced in. A repository of an organization
 # reads that list and cannot set its own (GitHub answers 409), so plan checks it holds the repository's entries.
-# Immutable releases hold for all
-# its repositories. 2FA, members and outside collaborators are read and reported only: GitHub's API cannot require 2FA,
-# and access stays with the owner.
+# Immutable releases hold for all its repositories. 2FA, members and outside collaborators are read and reported only:
+# GitHub's API cannot require 2FA, and access stays with the owner.
 orgs:
   CedarLoom: {}
   RangeFoundry: {}

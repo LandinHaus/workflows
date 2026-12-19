@@ -121,13 +121,16 @@ actions_policy() {
   else err "$scope: Actions policy read back $(read_json "$base/actions/permissions" "$filter")"; fi
 }
 
-# allowlist_covered <repo> <allowlist JSON>: the allowlist the repository reads (its organization's) holds every entry;
-# a missing one is an error, since that repository's CI would fail with "not allowed".
+# allowlist_covered <repo> <allowlist JSON>: the allowlist the repository reads (its organization's) allows GitHub-owned
+# actions, not every verified creator, and holds every entry; else an error, since that CI would fail with "not allowed"
+# or the list is wider than the file.
 allowlist_covered() {
   local have missing
-  have=$(read_json "repos/$1/actions/permissions/selected-actions" '.patterns_allowed // []')
+  have=$(read_json "repos/$1/actions/permissions/selected-actions" "$ALLOWED")
   [ "$have" = '"unreadable"' ] && { err "$1: allowlist: cannot read it"; return 0; }
-  missing=$(jq -nr --argjson h "$have" --argjson w "$2" '$w - $h | join(" ")')
+  missing=$(jq -nr --argjson h "$have" --argjson w "$2" '($w - ($h.patterns_allowed // []))
+    + (if $h.github_owned_allowed == true then [] else ["GitHub-owned actions"] end)
+    + (if $h.verified_allowed == false then [] else ["(verified creators are allowed)"] end) | join(" ")')
   if [ -z "$missing" ]; then say "  ok     allowlist (set by the organization)"; else err "$1: the organization allowlist lacks $missing"; fi
 }
 
@@ -245,9 +248,15 @@ check_repo() {
   if jq -e --arg o "${r%%/*}" '.orgs | has($o)' <<<"$STATE" >/dev/null; then
     # Under the organization's `selected` policy GitHub answers 409 to a repository allowlist ("already set at the
     # organization"), and the repository reads the organization's list: check that it covers the repository's entries.
-    ensure "$r" "Actions policy" "repos/$r/actions/permissions" "$POLICY" "$(jq -c .actions <<<"$w")" \
-      api_body PUT "repos/$r/actions/permissions" "$(jq -c .actions <<<"$w")"
-    allowlist_covered "$r" "$(jq -c .allowlist <<<"$w")"
+    # Only while the organization is on `selected`: else the repository would read a list nobody set.
+    local org
+    org=$(read_json "orgs/${r%%/*}/actions/permissions" '.allowed_actions')
+    if [ "$org" != '"selected"' ]; then err "$r: Actions policy: the organization's policy is $org, not selected; plan the organization first"
+    else
+      ensure "$r" "Actions policy" "repos/$r/actions/permissions" "$POLICY" "$(jq -c .actions <<<"$w")" \
+        api_body PUT "repos/$r/actions/permissions" "$(jq -c .actions <<<"$w")"
+      allowlist_covered "$r" "$(jq -c .allowlist <<<"$w")"
+    fi
   else
     actions_policy "$r" "repos/$r" "$(jq -c .actions <<<"$w")" "$(jq -c .allowlist <<<"$w")"
   fi
@@ -354,6 +363,9 @@ self_test() {
   # an organization's repository: covered by the organization's list, or an error naming what it lacks
   ERRORS=0; allowlist_covered o/r '["a@*"]' >/dev/null; [ "$ERRORS" = 0 ]
   [ "$(allowlist_covered o/r '["a@*","c@*"]')" = "  ERROR  o/r: the organization allowlist lacks c@*" ]
+  # shellcheck disable=SC2329 # called by allowlist_covered
+  api() { echo '{"github_owned_allowed":false,"verified_allowed":true,"patterns_allowed":["a@*"]}' | jq -r "$3"; }
+  [ "$(allowlist_covered o/r '["a@*"]')" = "  ERROR  o/r: the organization allowlist lacks GitHub-owned actions (verified creators are allowed)" ]
   say "self-test ok"
 }
 
