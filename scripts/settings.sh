@@ -121,6 +121,16 @@ actions_policy() {
   else err "$scope: Actions policy read back $(read_json "$base/actions/permissions" "$filter")"; fi
 }
 
+# allowlist_covered <repo> <allowlist JSON>: the allowlist the repository reads (its organization's) holds every entry;
+# a missing one is an error, since that repository's CI would fail with "not allowed".
+allowlist_covered() {
+  local have missing
+  have=$(read_json "repos/$1/actions/permissions/selected-actions" '.patterns_allowed // []')
+  [ "$have" = '"unreadable"' ] && { err "$1: allowlist: cannot read it"; return 0; }
+  missing=$(jq -nr --argjson h "$have" --argjson w "$2" '$w - $h | join(" ")')
+  if [ -z "$missing" ]; then say "  ok     allowlist (set by the organization)"; else err "$1: the organization allowlist lacks $missing"; fi
+}
+
 # desired_rules <ruleset want> <required checks JSON>: stdin the live ruleset (or {}), stdout the rules it must hold:
 # its rules of other types, then each wanted rule with the live parameters overlaid by the wanted ones. The
 # required_status_checks rule gets the required checks (source GitHub Actions, 15368).
@@ -232,7 +242,15 @@ check_repo() {
     "$(jq -c .workflow_token <<<"$w")" api_body PUT "repos/$r/actions/permissions/workflow" "$(jq -c .workflow_token <<<"$w")"
   ensure "$r" "fork pull request approval" "repos/$r/actions/permissions/fork-pr-contributor-approval" '.approval_policy' \
     "$(jq -c .fork_approval <<<"$w")" api -X PUT "repos/$r/actions/permissions/fork-pr-contributor-approval" -f approval_policy="$(jq -r .fork_approval <<<"$w")"
-  actions_policy "$r" "repos/$r" "$(jq -c .actions <<<"$w")" "$(jq -c .allowlist <<<"$w")"
+  if jq -e --arg o "${r%%/*}" '.orgs | has($o)' <<<"$STATE" >/dev/null; then
+    # Under the organization's `selected` policy GitHub answers 409 to a repository allowlist ("already set at the
+    # organization"), and the repository reads the organization's list: check that it covers the repository's entries.
+    ensure "$r" "Actions policy" "repos/$r/actions/permissions" "$POLICY" "$(jq -c .actions <<<"$w")" \
+      api_body PUT "repos/$r/actions/permissions" "$(jq -c .actions <<<"$w")"
+    allowlist_covered "$r" "$(jq -c .allowlist <<<"$w")"
+  else
+    actions_policy "$r" "repos/$r" "$(jq -c .actions <<<"$w")" "$(jq -c .allowlist <<<"$w")"
+  fi
   local name # names hold spaces: read them from fd 3, so nothing in the loop reads its input
   while IFS= read -r name <&3; do
     ruleset "$r" "$name" "$(jq -c --arg n "$name" '.rulesets[$n]' <<<"$w")" "$(jq -c .required_checks <<<"$w")"
@@ -333,6 +351,9 @@ self_test() {
   actions_policy t repos/o/r "$p" '["a@*"]' >/dev/null; [ "$CHANGES" = 1 ]
   actions_policy t repos/o/r "$p" '["a@*","b@*","c@*"]' >/dev/null; [ "$CHANGES" = 2 ]
   actions_policy t repos/o/r '{"enabled":true,"allowed_actions":"all","sha_pinning_required":true}' '["a@*","b@*"]' >/dev/null; [ "$CHANGES" = 3 ]; [ "$ERRORS" = 1 ]
+  # an organization's repository: covered by the organization's list, or an error naming what it lacks
+  ERRORS=0; allowlist_covered o/r '["a@*"]' >/dev/null; [ "$ERRORS" = 0 ]
+  [ "$(allowlist_covered o/r '["a@*","c@*"]')" = "  ERROR  o/r: the organization allowlist lacks c@*" ]
   say "self-test ok"
 }
 
