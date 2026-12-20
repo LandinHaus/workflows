@@ -6,7 +6,7 @@ name: Settings
 # Two GitHub Apps, each installed on all five owners: the plan App can only read (its key is a repository secret, which
 # every branch of this repository can reach), the apply App can write and its key is a secret of the environment
 # `settings`, which only main deploys to. Each token covers all repositories of its owner on purpose: the script reads
-# every public repository to name those missing from settings/github.yml (zizmor github-app).
+# every repository, private ones and forks included, so a new one cannot slip through (zizmor github-app).
 on:
   pull_request:
     paths: [settings/**, scripts/settings.sh, .github/workflows/settings.yml]
