@@ -19,15 +19,17 @@ for c in gh jq yq; do command -v "$c" >/dev/null || { echo "settings.sh needs $c
 FILE=${SETTINGS_FILE:-$(cd "$(dirname "$0")/.." && pwd)/settings/github.yml}
 STATE=$(yq -o=json '.' "$FILE")
 # Names go into API paths: only plain owner and owner/repository names.
-jq -e '(.orgs // {} | keys | all(test("^[A-Za-z0-9-]+$"))) and (.repos | keys | all(test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")))
-  and (.repos | keys | all(test("/[.]+$") | not))' <<<"$STATE" >/dev/null ||
+jq -e '(.orgs // {} | keys | all(test("^[A-Za-z0-9-]+$")))
+  and ([.repos, .fork_policy_only // {} | keys[]] | all(test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$") and (test("/[.]+$") | not)))' <<<"$STATE" >/dev/null ||
   { echo "settings.sh: $FILE names an owner or repository that is not a plain GitHub name" >&2; exit 2; }
 
-MODE="" OWNER="" SCOPE="" CHANGES=0 OWNER_STEPS=0 ERRORS=0
+MODE="" OWNER="" SCOPE="" CHANGES=0 OWNER_STEPS=0 ERRORS=0 NOTES=0
 # in_scope <owner|owner/repo>: the run covers it (no arguments cover everything; an owner covers its repositories).
 in_scope() { local a; [ -z "$SCOPE" ] && return 0; for a in $SCOPE; do case $1 in "$a" | "$a"/*) return 0 ;; esac; done; return 1; }
 say() { printf '%s\n' "$*"; }
 err() { say "  ERROR  $*"; ERRORS=$((ERRORS + 1)); }
+# note: a fact that is neither a change nor an error; the workflow's report and summary keep only their count.
+note() { say "  note   $*"; NOTES=$((NOTES + 1)); }
 
 # api: gh api with the token of the owner being checked.
 api() {
@@ -193,9 +195,10 @@ scope_of() {
     exclude: (.conditions.ref_name.exclude // [] | sort)}'
 }
 # ruleset <repo> <name> <ruleset want> <required checks JSON>: the repository's ruleset of that name is active, covers
-# the file's refs with the file's bypass actors (none by default), and holds desired_rules.
+# the file's refs with the file's bypass actors (none by default), and holds desired_rules. GitHub leaves bypass_actors
+# out for a token without write access (the plan App): then they are a note, never a change, and apply writes nothing.
 ruleset() {
-  local r=$1 name=$2 w=$3 req=$4 id cur want got db scope wscope body resp
+  local r=$1 name=$2 w=$3 req=$4 id cur want got db scope wscope body resp hidden=""
   # shellcheck disable=SC2015 # either read failing is the same error
   db=$(api "repos/$r" --jq .default_branch 2>/dev/null) &&
     id=$(api "repos/$r/rulesets?includes_parents=false&per_page=100" --jq ".[] | select(.source_type == \"Repository\" and .name == $(jq -Rn --arg n "$name" '$n')) | .id" 2>/dev/null) ||
@@ -207,12 +210,18 @@ ruleset() {
   got=$(jq -c '.rules // []' <<<"$cur")
   scope=$(scope_of "$db" <<<"$cur")
   wscope=$(jq -c '{enforcement: "active", target, bypass_actors: (.bypass_actors // []), conditions: {ref_name: {include, exclude: []}}}' <<<"$w" | scope_of "$db")
+  if [ -n "$id" ] && ! jq -e 'has("bypass_actors")' <<<"$cur" >/dev/null; then
+    hidden=1; note "ruleset '$name': bypass actors not readable with this token"
+    scope=$(jq -cS 'del(.bypass_actors)' <<<"$scope"); wscope=$(jq -cS 'del(.bypass_actors)' <<<"$wscope")
+  fi
   if [ "$scope" = "$wscope" ] && rules_match "$want" "$got"; then say "  ok     ruleset '$name'"; return 0; fi
   CHANGES=$((CHANGES + 1))
   say "  change ruleset '$name' ${id:-(new)}"
   [ "$scope" = "$wscope" ] || { say "         scope now:  $scope"; say "         scope want: $wscope"; }
   rules_match "$want" "$got" || { say "         rules now:"; describe_rules "$got"; say "         rules want:"; describe_rules "$want"; }
   [ "$MODE" = apply ] || return 0
+  # a write would replace bypass actors nobody could compare; the apply App, with write access, reads them
+  [ -z "$hidden" ] || { err "$r: ruleset '$name': bypass actors not readable with this token; not applied"; return 0; }
   body=$(jq -nc --arg n "$name" --argjson w "$w" --argjson rules "$want" '{name: $n, target: $w.target, enforcement: "active",
     conditions: {ref_name: {include: $w.include, exclude: []}}, bypass_actors: ($w.bypass_actors // []), rules: $rules}')
   if [ -n "$id" ]; then resp=$(api_body PUT "repos/$r/rulesets/$id" "$body") || { err "$r: ruleset '$name': apply failed"; return 0; }
@@ -254,8 +263,48 @@ environment_apply() {
   done
 }
 
+# fork_policy <repo> <private: true|false> <want settings JSON> [name in messages]: who waits for approval before a fork
+# pull request's workflows run. A public repository: fork_approval (GitHub answers 422 to the private policy). A private
+# one: private_fork_prs (GitHub answers 422 to fork_approval).
+PRIVATE_FORK='{run_workflows_from_fork_pull_requests,send_write_tokens_to_workflows,send_secrets_and_variables,require_approval_for_fork_pr_workflows}'
+# quiet <command...>: the command without its stderr, which could name a private repository in the public log, unless
+# the run shows private names anyway (show_private).
+quiet() { if show_private; then "$@"; else "$@" 2>/dev/null; fi; }
+fork_policy() {
+  local path who=${4:-$1}
+  if [ "$2" = true ]; then
+    path="repos/$1/actions/permissions/fork-pr-workflows-private-repos"
+    ensure "$who" "fork pull request workflows (private repository)" "$path" "$PRIVATE_FORK" "$(jq -c .private_fork_prs <<<"$3")" \
+      quiet api_body PUT "$path" "$(jq -c .private_fork_prs <<<"$3")"
+  else
+    path="repos/$1/actions/permissions/fork-pr-contributor-approval"
+    ensure "$who" "fork pull request approval" "$path" '.approval_policy' "$(jq -c .fork_approval <<<"$3")" \
+      api -X PUT "$path" -f approval_policy="$(jq -r .fork_approval <<<"$3")"
+  fi
+}
+# fork_floor <private: true|false> <live policy JSON>: 0 when no outside contributor's fork pull request runs a workflow
+# unapproved: a public repository asks approval of every outside contributor, a private one runs no fork pull request
+# workflows or asks approval for each, without a write token or secrets.
+fork_floor() {
+  if [ "$1" = true ]; then
+    jq -e '.run_workflows_from_fork_pull_requests == false or (.require_approval_for_fork_pr_workflows == true
+      and .send_write_tokens_to_workflows == false and .send_secrets_and_variables == false)' <<<"$2" >/dev/null
+  else [ "$2" = '"all_external_contributors"' ]; fi
+}
+
 check_repo() {
   local r=$1 w keys
+  # a repository made private: sweep reports it by its number and gives it the private policy; a run of this repository
+  # alone reports it here. No line names it, the header included, unless private names show.
+  case $(read_json "repos/$r" '.private') in
+    false) say "-- $r" ;;
+    true)
+      in_scope "${r%%/*}" && return 0
+      OWNER_STEPS=$((OWNER_STEPS + 1))
+      if show_private; then say "  owner  $r: a managed repository is now private: remove it from settings/github.yml"; else say "  owner  a managed repository is now private: remove it from settings/github.yml"; fi
+      return 0 ;;
+    *) say "-- $r"; err "$r: visibility: cannot read it"; return 0 ;;
+  esac
   w=$(repo_want "$r")
   keys=$(jq -r '.repo | keys | join(",")' <<<"$w")
   settle "$r" "repository settings" "$(read_repo "$r" "{$keys}")" "$(jq -c .repo <<<"$w")" \
@@ -270,8 +319,7 @@ check_repo() {
     api -X PATCH "repos/$r/code-scanning/default-setup" -f state="$(jq -r .codeql_default_setup <<<"$w")"
   ensure "$r" "workflow token" "repos/$r/actions/permissions/workflow" '{default_workflow_permissions,can_approve_pull_request_reviews}' \
     "$(jq -c .workflow_token <<<"$w")" api_body PUT "repos/$r/actions/permissions/workflow" "$(jq -c .workflow_token <<<"$w")"
-  ensure "$r" "fork pull request approval" "repos/$r/actions/permissions/fork-pr-contributor-approval" '.approval_policy' \
-    "$(jq -c .fork_approval <<<"$w")" api -X PUT "repos/$r/actions/permissions/fork-pr-contributor-approval" -f approval_policy="$(jq -r .fork_approval <<<"$w")"
+  fork_policy "$r" false "$w"
   if jq -e --arg o "${r%%/*}" '.orgs | has($o)' <<<"$STATE" >/dev/null; then
     # Under the organization's `selected` policy GitHub answers 409 to a repository allowlist ("already set at the
     # organization"), and the repository reads the organization's list: check that it covers the repository's entries.
@@ -308,6 +356,8 @@ check_org() {
     "$(jq -c .workflow_token <<<"$w")" api_body PUT "orgs/$o/actions/permissions/workflow" "$(jq -c .workflow_token <<<"$w")"
   ensure "$o" "fork pull request approval" "orgs/$o/actions/permissions/fork-pr-contributor-approval" '.approval_policy' \
     "$(jq -c .fork_approval <<<"$w")" api -X PUT "orgs/$o/actions/permissions/fork-pr-contributor-approval" -f approval_policy="$(jq -r .fork_approval <<<"$w")"
+  ensure "$o" "fork pull request workflows (private repositories)" "orgs/$o/actions/permissions/fork-pr-workflows-private-repos" "$PRIVATE_FORK" \
+    "$(jq -c .private_fork_prs <<<"$w")" api_body PUT "orgs/$o/actions/permissions/fork-pr-workflows-private-repos" "$(jq -c .private_fork_prs <<<"$w")"
   ensure "$o" "immutable releases" "orgs/$o/settings/immutable-releases" '.enforced_repositories' "$(jq -c .immutable_releases <<<"$w")" \
     api -X PUT "orgs/$o/settings/immutable-releases" -f enforced_repositories="$(jq -r .immutable_releases <<<"$w")"
   # Read only: the owner changes 2FA and members (GitHub's API cannot require 2FA).
@@ -325,15 +375,66 @@ check_org() {
   else OWNER_STEPS=$((OWNER_STEPS + 1)); say "  owner  outside collaborators $have: the owner removes them"; fi
 }
 
-# unmanaged <owner>: public repositories of the owner that are neither forks, archived, nor in repos.
-unmanaged() {
-  local o=$1 path list
-  if jq -e --arg o "$o" '.orgs | has($o)' <<<"$STATE" >/dev/null; then path="orgs/$o/repos?type=public&per_page=100"; else path="users/$o/repos?type=owner&per_page=100"; fi
-  list=$(read_json "$path" '[.[] | select(.private == false and .fork == false and .archived == false) | .full_name] | sort')
-  [ "$list" = '"unreadable"' ] && { err "$o: repository list: cannot read it"; return 0; }
-  list=$(jq -c --argjson m "$(jq -c '.repos | keys' <<<"$STATE")" '. - $m' <<<"$list")
-  if [ "$list" = '[]' ]; then say "  ok     every public repository is in settings"
-  else OWNER_STEPS=$((OWNER_STEPS + 1)); say "  owner  public repositories not in settings: $list; add each once its checklist is done"; fi
+# private_name <repo> <position> <count>: how a private repository appears. This repository, its runs and its drift issue
+# are public, and a hash of a name can be reversed by guessing, so only its position in the owner's list shows. The
+# owner sees names with SETTINGS_SHOW_PRIVATE=1 in a local run, never in GitHub Actions. Positions follow the repository
+# id, the order of creation, so they hold from run to run and a new repository comes last.
+show_private() { [ "${SETTINGS_SHOW_PRIVATE:-}" = 1 ] && [ -z "${GITHUB_ACTIONS:-}" ]; }
+private_name() {
+  if show_private; then printf '%s' "$1"; else printf 'private repository %s of %s' "$2" "$3"; fi
+}
+
+# sweep <owner>: every repository of the owner but archived ones, private ones and forks included, so a new repository
+# cannot slip through. A private one, also one under repos, gets defaults.private_fork_prs and appears only by position
+# (private_name). An archived repository is skipped, with a note for one of fork_policy_only. A repository of
+# fork_policy_only gets its fork pull request policy (check_repo sets that of one of repos). Every other public one is an
+# owner step, and an error when outside contributors' fork pull requests run its workflows unapproved (fork_floor). A
+# repository of fork_policy_only that the list lacks is an error.
+sweep() {
+  local o=$1 list r id private archived want have sel missing=() privates=() seen=" " n=0
+  # names are plain (checked at the top), so the owner can go into the filter
+  sel="select(.owner.login == \"$o\") | \"\(.id) \(.full_name) \(.private) \(.archived)\""
+  # an App token lists its installation's repositories, which must be all; the gh login lists them through the owner
+  if have=$(api "installation/repositories?per_page=1" --jq .repository_selection 2>&1); then
+    [ "$have" = all ] || { err "$o: the App is installed on selected repositories only, so a new one goes unseen; install it on all"; return 0; }
+    list=$(api --paginate "installation/repositories?per_page=100" --jq ".repositories[] | $sel" 2>/dev/null) || list=unreadable
+  elif [[ $have != *"installation access token"* ]]; then list=unreadable
+  elif jq -e --arg o "$o" '.orgs | has($o)' <<<"$STATE" >/dev/null; then
+    list=$(api --paginate "orgs/$o/repos?type=all&per_page=100" --jq ".[] | $sel" 2>/dev/null) || list=unreadable
+  else
+    list=$(api --paginate "user/repos?affiliation=owner&per_page=100" --jq ".[] | $sel" 2>/dev/null) || list=unreadable
+  fi
+  { [ "$list" = unreadable ] || [ -z "$list" ]; } && { err "$o: repository list: cannot read it"; return 0; }
+  while read -r id r private archived <&3; do
+    seen+="$r "
+    if [ "$archived" = true ]; then
+      jq -e --arg r "$r" '.fork_policy_only // {} | has($r)' <<<"$STATE" >/dev/null && note "$r: archived, skipped"
+      continue
+    fi
+    if [ "$private" = true ]; then
+      jq -e --arg r "$r" '.repos | has($r)' <<<"$STATE" >/dev/null && privates+=("$id $r managed") || privates+=("$id $r")
+      continue
+    fi
+    jq -e --arg r "$r" '.repos | has($r)' <<<"$STATE" >/dev/null && continue
+    want=$(jq -c --arg r "$r" 'if .fork_policy_only // {} | has($r) then .defaults * .fork_policy_only[$r] else null end' <<<"$STATE")
+    if [ "$want" != null ]; then say "-- $r (fork pull request policy only)"; fork_policy "$r" false "$want"; continue; fi
+    missing+=("$r")
+    have=$(read_json "repos/$r/actions/permissions/fork-pr-contributor-approval" '.approval_policy')
+    if [ "$have" = '"unreadable"' ]; then err "$r: fork pull request policy: cannot read it"
+    elif ! fork_floor false "$have"; then err "$r: outside contributors' fork pull requests run unapproved ($have); add it to settings/github.yml"; fi
+  done 3<<<"$list"
+  # after the public ones, so a position tells nothing about where a name sorts among them
+  while read -r id r managed <&3; do
+    [ -n "$r" ] || continue
+    n=$((n + 1)); say "-- $(private_name "$r" "$n" "${#privates[@]}")"
+    [ -z "$managed" ] || { OWNER_STEPS=$((OWNER_STEPS + 1)); say "  owner  $(private_name "$r" "$n" "${#privates[@]}"): a managed repository is now private: remove it from settings/github.yml"; }
+    fork_policy "$r" true "$(jq -c .defaults <<<"$STATE")" "$(private_name "$r" "$n" "${#privates[@]}")"
+  done 3< <(printf '%s\n' ${privates[@]+"${privates[@]}"} | sort -n) # bash 3.2 (macOS) calls an empty array unbound under set -u
+  for r in $(jq -r --arg o "$o" '.fork_policy_only // {} | keys[] | select(startswith($o + "/"))' <<<"$STATE"); do
+    case $seen in *" $r "*) ;; *) err "$r: in fork_policy_only, but not among the repositories of $o the token lists" ;; esac
+  done
+  if [ "${#missing[@]}" -eq 0 ]; then say "  ok     every public repository is in settings"
+  else OWNER_STEPS=$((OWNER_STEPS + 1)); say "  owner  public repositories not in settings: ${missing[*]}; add one to repos once its checklist is done, a fork to fork_policy_only"; fi
 }
 
 self_test() {
@@ -345,6 +446,22 @@ self_test() {
   jq -e '.required_checks == ["check","e2e"] and (.allowlist | index("crate-ci/typos@*") and index("anchore/scan-action@*"))
     and .repo.allow_merge_commit == false and .environments.npm == ["main"]' <<<"$w" >/dev/null
   jq -e '.required_checks == ["check"]' <<<"$(repo_want CedarLoom/brand)" >/dev/null
+  # every fork pull request from an outside contributor waits for approval: each organization and repository wants it
+  jq -e '[.org_defaults * (.orgs[]), .defaults * (.repos[], (.fork_policy_only // {})[]) | .fork_approval] | all(. == "all_external_contributors")' <<<"$STATE" >/dev/null
+  # and each private repository runs no fork pull request workflow unapproved; fork_policy_only holds no managed repository
+  while IFS= read -r got; do fork_floor true "$got"; done < <(jq -c '.org_defaults * (.orgs[]), .defaults | .private_fork_prs' <<<"$STATE")
+  jq -e '(.orgs | keys) as $o | (.repos | keys) as $m | (.fork_policy_only // {} | keys | all(split("/")[0] | IN($o[], "eikelandin"))) and ([.fork_policy_only // {} | keys[] | IN($m[])] | any | not)' <<<"$STATE" >/dev/null
+  # a private repository's name shows only in a local run that asks for it, never in GitHub Actions
+  [ "$(private_name o/r 2 9)" = "private repository 2 of 9" ]
+  [ "$(SETTINGS_SHOW_PRIVATE=1 GITHUB_ACTIONS='' private_name o/r 2 9)" = o/r ]
+  [ "$(SETTINGS_SHOW_PRIVATE=1 GITHUB_ACTIONS=true private_name o/r 2 9)" = "private repository 2 of 9" ]
+  # the floor: a public repository approves every outside contributor; a private one runs none or approves each, unprivileged
+  fork_floor false '"all_external_contributors"'
+  if fork_floor false '"first_time_contributors"' || fork_floor false '"first_time_contributors_new_to_github"' ||
+    fork_floor true '{"run_workflows_from_fork_pull_requests":true,"require_approval_for_fork_pr_workflows":false,"send_write_tokens_to_workflows":false,"send_secrets_and_variables":false}' ||
+    fork_floor true '{"run_workflows_from_fork_pull_requests":true,"require_approval_for_fork_pr_workflows":true,"send_write_tokens_to_workflows":false,"send_secrets_and_variables":true}' ||
+    fork_floor true '{"run_workflows_from_fork_pull_requests":true,"require_approval_for_fork_pr_workflows":true,"send_write_tokens_to_workflows":true,"send_secrets_and_variables":false}'; then return 1; fi
+  fork_floor true '{"run_workflows_from_fork_pull_requests":true,"require_approval_for_fork_pr_workflows":true,"send_write_tokens_to_workflows":false,"send_secrets_and_variables":false}'
   # the release refs of CedarLoom/cedarloom: three rulesets beside the defaults; the release App is the only bypass actor, of the
   # two rulesets that let it create a plugin tag and update stable; the rules that forbid force pushes, deletion and a moved tag have none
   w=$(repo_want CedarLoom/cedarloom)
@@ -413,6 +530,80 @@ self_test() {
   SCOPE="" MODE=apply; rc=0; org_gate o/r >/dev/null || rc=$?; [ "$rc" = 2 ]; [ "$ERRORS" = 2 ]
   api() { return 1; }
   MODE=plan; rc=0; org_gate o/r >/dev/null || rc=$?; [ "$rc" = 2 ]; [ "$ERRORS" = 3 ]
+  # a ruleset read without bypass_actors (a token without write access): a note, not a change; apply writes nothing
+  local wrote rlist='[{"id":1,"name":"t","source_type":"Repository"}]'; wrote=$(mktemp); local rs='{"target":"branch","include":["refs/heads/stable"],"bypass_actors":[{"actor_id":5,"actor_type":"Integration","bypass_mode":"always"}],"rules":[{"type":"update"}]}'
+  local live='{"id":1,"enforcement":"active","target":"branch","conditions":{"ref_name":{"include":["refs/heads/stable"],"exclude":[]}},"rules":[{"type":"update"}]}'
+  # shellcheck disable=SC2329 # called by ruleset
+  api() {
+    case $1 in
+      repos/o/r) echo '{"default_branch":"main"}' ;;
+      repos/o/r/rulesets/1) echo "$live" ;;
+      repos/o/r/rulesets*) echo "$rlist" ;;
+    esac | if [ "${2:-}" = --jq ]; then jq -r "$3"; else cat; fi
+  }
+  # shellcheck disable=SC2329 # called by ruleset
+  api_body() { printf '%s' "$3" > "$wrote"; echo '{"id":1}'; }
+  MODE=plan CHANGES=0 ERRORS=0
+  [ "$(ruleset o/r t "$rs" '[]')" = "$(printf '%s\n' "  note   ruleset 't': bypass actors not readable with this token" "  ok     ruleset 't'")" ]
+  ruleset o/r t "$rs" '[]' >/dev/null; [ "$CHANGES" = 0 ]
+  live=$(jq -c '.rules = [{"type":"deletion"}]' <<<"$live")
+  MODE=apply; ruleset o/r t "$rs" '[]' >/dev/null; [ "$CHANGES" = 1 ]; [ "$ERRORS" = 1 ]; [ ! -s "$wrote" ]
+  # readable and the same: ok; readable without the file's bypass actor: a change, and apply writes the file's actors
+  live=$(jq -c '.rules = [{"type":"update"}] | .bypass_actors = [{"actor_id":5,"actor_type":"Integration","bypass_mode":"always"}]' <<<"$live")
+  MODE=plan CHANGES=0; ruleset o/r t "$rs" '[]' >/dev/null; [ "$CHANGES" = 0 ]
+  live=$(jq -c '.bypass_actors = []' <<<"$live")
+  ruleset o/r t "$rs" '[]' >/dev/null; [ "$CHANGES" = 1 ]
+  MODE=apply; ruleset o/r t "$rs" '[]' >/dev/null
+  jq -e '.bypass_actors == [{"actor_id":5,"actor_type":"Integration","bypass_mode":"always"}]' "$wrote" >/dev/null
+  # a ruleset not yet there is new, not hidden: plan shows a change without a note, apply creates it with the file's actors
+  rlist='[]'; : > "$wrote"
+  MODE=plan CHANGES=0 NOTES=0; ruleset o/r t "$rs" '[]' >/dev/null; [ "$CHANGES" = 1 ]; [ "$NOTES" = 0 ]
+  MODE=apply; ruleset o/r t "$rs" '[]' >/dev/null
+  jq -e '.bypass_actors == [{"actor_id":5,"actor_type":"Integration","bypass_mode":"always"}]' "$wrote" >/dev/null
+  rm -f "$wrote"
+  # bash 3.2 (macOS) calls an empty array unbound under set -u: no bare quoted array expansion; CI's bash 5 cannot show it
+  if grep -nE '(^|[^+])"\$\{[A-Za-z_]+\[@\]\}"' "${BASH_SOURCE[0]}"; then return 1; fi
+  # quiet keeps stderr only where private names show anyway
+  [ -z "$(quiet sh -c 'echo e >&2' 2>&1)" ]
+  [ "$(SETTINGS_SHOW_PRIVATE=1 GITHUB_ACTIONS='' quiet sh -c 'echo e >&2' 2>&1)" = e ]
+  # sweep of a user account, on a stubbed API: private repositories by id, a managed one made private among them, unnamed;
+  # an archived fork of fork_policy_only is a note, not an error
+  local out listed='[{"id":30,"full_name":"eikelandin/zeta","private":true,"archived":false,"owner":{"login":"eikelandin"}},
+    {"id":10,"full_name":"eikelandin/alpha","private":true,"archived":false,"owner":{"login":"eikelandin"}},
+    {"id":5,"full_name":"eikelandin/claude-swap","private":false,"archived":true,"owner":{"login":"eikelandin"}},
+    {"id":6,"full_name":"eikelandin/paperless-gpt","private":false,"archived":false,"owner":{"login":"eikelandin"}},
+    {"id":7,"full_name":"eikelandin/eikelandin","private":true,"archived":false,"owner":{"login":"eikelandin"}}]'
+  # shellcheck disable=SC2329 # called by sweep and check_repo
+  api() {
+    local path="" filter="" body
+    while [ $# -gt 0 ]; do case $1 in --jq) filter=$2; shift 2 ;; -*) shift ;; *) path=$1; shift ;; esac; done
+    case $path in
+      installation/*) echo 'You must authenticate with an installation access token'; return 1 ;;
+      user/repos*) body=$listed ;;
+      */fork-pr-contributor-approval) body='{"approval_policy":"all_external_contributors"}' ;;
+      */fork-pr-workflows-private-repos) body='{"run_workflows_from_fork_pull_requests":false,"send_write_tokens_to_workflows":false,"send_secrets_and_variables":false,"require_approval_for_fork_pr_workflows":false}' ;;
+      repos/*) body='{"private":true}' ;;
+    esac
+    if [ -n "$filter" ]; then jq -r "$filter" <<<"$body"; else echo "$body"; fi
+  }
+  out=$(mktemp)
+  MODE=plan CHANGES=0 ERRORS=0 NOTES=0 OWNER_STEPS=0; sweep eikelandin > "$out"
+  [ "$ERRORS" = 0 ]; [ "$CHANGES" = 0 ]; [ "$NOTES" = 1 ]; grep -qx '  note   eikelandin/claude-swap: archived, skipped' "$out"
+  # the managed repository made private (id 7, so number 1) is an owner step by its number only
+  [ "$OWNER_STEPS" = 1 ]; grep -qx "  owner  private repository 1 of 3: a managed repository is now private: remove it from settings/github.yml" "$out"
+  [ "$(grep -c '^-- private repository [1-3] of 3$' "$out")" = 3 ]; if grep -qE 'zeta|alpha|eikelandin/eikelandin' "$out"; then return 1; fi
+  SETTINGS_SHOW_PRIVATE=1 GITHUB_ACTIONS='' sweep eikelandin > "$out"
+  [ "$(grep -E '^-- eikelandin/(eikelandin|alpha|zeta)$' "$out" | tr '\n' ' ')" = "-- eikelandin/eikelandin -- eikelandin/alpha -- eikelandin/zeta " ]
+  # no private repository at all, under set -u
+  listed=$(jq -c 'map(select(.private == false))' <<<"$listed"); sweep eikelandin > "$out"; [ "$ERRORS" = 0 ]
+  # a managed repository made private is an owner step, not an error
+  # check_repo leaves it to sweep in a run of its owner, and in a run of the repository alone reports it without its name
+  OWNER_STEPS=0 SCOPE=""; check_repo eikelandin/eikelandin > "$out"; [ "$OWNER_STEPS" = 0 ]; [ ! -s "$out" ]
+  SCOPE=eikelandin/eikelandin; check_repo eikelandin/eikelandin > "$out"; [ "$OWNER_STEPS" = 1 ]; [ "$ERRORS" = 0 ]
+  grep -qx "  owner  a managed repository is now private: remove it from settings/github.yml" "$out"; if grep -q 'eikelandin/eikelandin' "$out"; then return 1; fi
+  SETTINGS_SHOW_PRIVATE=1 GITHUB_ACTIONS='' check_repo eikelandin/eikelandin > "$out"; grep -qx "  owner  eikelandin/eikelandin: a managed repository is now private: remove it from settings/github.yml" "$out"
+  SCOPE=""
+  rm -f "$out"
   say "self-test ok"
 }
 
@@ -423,6 +614,10 @@ case ${1:-} in
 esac
 # Optional arguments narrow the run: an owner covers its organization settings and repositories, owner/repo one repository.
 SCOPE="$*"
+for a in $SCOPE; do
+  jq -e --arg a "$a" '(.repos | has($a)) or ([(.orgs | keys[]), (.repos | keys[] | split("/")[0])] | index($a))' <<<"$STATE" >/dev/null ||
+    { echo "settings.sh: $a is neither an owner nor a repository under repos (a fork or private repository: give its owner)" >&2; exit 2; }
+done
 
 for OWNER in $(jq -r '[(.orgs | keys[]), (.repos | keys[] | split("/")[0])] | unique[]' <<<"$STATE"); do
   repos=$(jq -r --arg o "$OWNER" '.repos | keys[] | select(startswith($o + "/"))' <<<"$STATE")
@@ -430,10 +625,11 @@ for OWNER in $(jq -r '[(.orgs | keys[]), (.repos | keys[] | split("/")[0])] | un
   say ""; say "=== $OWNER"
   if in_scope "$OWNER"; then
     jq -e --arg o "$OWNER" '.orgs | has($o)' <<<"$STATE" >/dev/null && check_org "$OWNER"
-    unmanaged "$OWNER"
+    sweep "$OWNER"
   fi
-  for r in $repos; do in_scope "$r" && { say "-- $r"; check_repo "$r"; }; done
+  for r in $repos; do in_scope "$r" && check_repo "$r"; done
 done
 say ""
+[ "$NOTES" -eq 0 ] || say "notes: $NOTES, listed in the run log"
 say "changes: $CHANGES, owner steps: $OWNER_STEPS, errors: $ERRORS"
 [ "$ERRORS" -eq 0 ]
