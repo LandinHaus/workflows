@@ -294,11 +294,16 @@ fork_floor() {
 
 check_repo() {
   local r=$1 w keys
-  # a repository made private: its name is in this file already; sweep gives it the private policy
+  # a repository made private: sweep reports it by its number and gives it the private policy; a run of this repository
+  # alone reports it here. No line names it, the header included, unless private names show.
   case $(read_json "repos/$r" '.private') in
-    false) ;;
-    true) OWNER_STEPS=$((OWNER_STEPS + 1)); say "  owner  $r is private now: remove it from repos; the rule for private repositories covers it"; return 0 ;;
-    *) err "$r: visibility: cannot read it"; return 0 ;;
+    false) say "-- $r" ;;
+    true)
+      in_scope "${r%%/*}" && return 0
+      OWNER_STEPS=$((OWNER_STEPS + 1))
+      if show_private; then say "  owner  $r: a managed repository is now private: remove it from settings/github.yml"; else say "  owner  a managed repository is now private: remove it from settings/github.yml"; fi
+      return 0 ;;
+    *) say "-- $r"; err "$r: visibility: cannot read it"; return 0 ;;
   esac
   w=$(repo_want "$r")
   keys=$(jq -r '.repo | keys | join(",")' <<<"$w")
@@ -406,7 +411,10 @@ sweep() {
       jq -e --arg r "$r" '.fork_policy_only // {} | has($r)' <<<"$STATE" >/dev/null && note "$r: archived, skipped"
       continue
     fi
-    [ "$private" = true ] && { privates+=("$id $r"); continue; }
+    if [ "$private" = true ]; then
+      jq -e --arg r "$r" '.repos | has($r)' <<<"$STATE" >/dev/null && privates+=("$id $r managed") || privates+=("$id $r")
+      continue
+    fi
     jq -e --arg r "$r" '.repos | has($r)' <<<"$STATE" >/dev/null && continue
     want=$(jq -c --arg r "$r" 'if .fork_policy_only // {} | has($r) then .defaults * .fork_policy_only[$r] else null end' <<<"$STATE")
     if [ "$want" != null ]; then say "-- $r (fork pull request policy only)"; fork_policy "$r" false "$want"; continue; fi
@@ -416,9 +424,10 @@ sweep() {
     elif ! fork_floor false "$have"; then err "$r: outside contributors' fork pull requests run unapproved ($have); add it to settings/github.yml"; fi
   done 3<<<"$list"
   # after the public ones, so a position tells nothing about where a name sorts among them
-  while read -r id r <&3; do
+  while read -r id r managed <&3; do
     [ -n "$r" ] || continue
     n=$((n + 1)); say "-- $(private_name "$r" "$n" "${#privates[@]}")"
+    [ -z "$managed" ] || { OWNER_STEPS=$((OWNER_STEPS + 1)); say "  owner  $(private_name "$r" "$n" "${#privates[@]}"): a managed repository is now private: remove it from settings/github.yml"; }
     fork_policy "$r" true "$(jq -c .defaults <<<"$STATE")" "$(private_name "$r" "$n" "${#privates[@]}")"
   done 3< <(printf '%s\n' ${privates[@]+"${privates[@]}"} | sort -n) # bash 3.2 (macOS) calls an empty array unbound under set -u
   for r in $(jq -r --arg o "$o" '.fork_policy_only // {} | keys[] | select(startswith($o + "/"))' <<<"$STATE"); do
@@ -580,13 +589,20 @@ self_test() {
   out=$(mktemp)
   MODE=plan CHANGES=0 ERRORS=0 NOTES=0 OWNER_STEPS=0; sweep eikelandin > "$out"
   [ "$ERRORS" = 0 ]; [ "$CHANGES" = 0 ]; [ "$NOTES" = 1 ]; grep -qx '  note   eikelandin/claude-swap: archived, skipped' "$out"
+  # the managed repository made private (id 7, so number 1) is an owner step by its number only
+  [ "$OWNER_STEPS" = 1 ]; grep -qx "  owner  private repository 1 of 3: a managed repository is now private: remove it from settings/github.yml" "$out"
   [ "$(grep -c '^-- private repository [1-3] of 3$' "$out")" = 3 ]; if grep -qE 'zeta|alpha|eikelandin/eikelandin' "$out"; then return 1; fi
   SETTINGS_SHOW_PRIVATE=1 GITHUB_ACTIONS='' sweep eikelandin > "$out"
   [ "$(grep -E '^-- eikelandin/(eikelandin|alpha|zeta)$' "$out" | tr '\n' ' ')" = "-- eikelandin/eikelandin -- eikelandin/alpha -- eikelandin/zeta " ]
   # no private repository at all, under set -u
   listed=$(jq -c 'map(select(.private == false))' <<<"$listed"); sweep eikelandin > "$out"; [ "$ERRORS" = 0 ]
   # a managed repository made private is an owner step, not an error
-  OWNER_STEPS=0; check_repo eikelandin/eikelandin > "$out"; [ "$OWNER_STEPS" = 1 ]; [ "$ERRORS" = 0 ]
+  # check_repo leaves it to sweep in a run of its owner, and in a run of the repository alone reports it without its name
+  OWNER_STEPS=0 SCOPE=""; check_repo eikelandin/eikelandin > "$out"; [ "$OWNER_STEPS" = 0 ]; [ ! -s "$out" ]
+  SCOPE=eikelandin/eikelandin; check_repo eikelandin/eikelandin > "$out"; [ "$OWNER_STEPS" = 1 ]; [ "$ERRORS" = 0 ]
+  grep -qx "  owner  a managed repository is now private: remove it from settings/github.yml" "$out"; if grep -q 'eikelandin/eikelandin' "$out"; then return 1; fi
+  SETTINGS_SHOW_PRIVATE=1 GITHUB_ACTIONS='' check_repo eikelandin/eikelandin > "$out"; grep -qx "  owner  eikelandin/eikelandin: a managed repository is now private: remove it from settings/github.yml" "$out"
+  SCOPE=""
   rm -f "$out"
   say "self-test ok"
 }
@@ -611,7 +627,7 @@ for OWNER in $(jq -r '[(.orgs | keys[]), (.repos | keys[] | split("/")[0])] | un
     jq -e --arg o "$OWNER" '.orgs | has($o)' <<<"$STATE" >/dev/null && check_org "$OWNER"
     sweep "$OWNER"
   fi
-  for r in $repos; do in_scope "$r" && { say "-- $r"; check_repo "$r"; }; done
+  for r in $repos; do in_scope "$r" && check_repo "$r"; done
 done
 say ""
 [ "$NOTES" -eq 0 ] || say "notes: $NOTES, listed in the run log"
