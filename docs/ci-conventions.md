@@ -368,7 +368,7 @@ gh repo clone <owner>/.github /tmp/<owner>-github
 scripts/sync-community.sh /tmp/<owner>-github
 ```
 
-The script replaces `.github/pull_request_template.md` and `.github/ISSUE_TEMPLATE/` of the clone, so a file removed here goes there too, and fills `<owner>` in `config.yml` from the clone's origin. A required heading of the `pr-body` job stays in the pull request template.
+The script replaces `.github/pull_request_template.md` and `.github/ISSUE_TEMPLATE/` of the clone, so a file removed here goes there too, and fills `<owner>` in `config.yml` from the clone's origin. A required heading of the `pr-body` job stays in the pull request template. The template's Summary holds one or two plain sentences, then a Before | After table with one row per user-visible change (screenshots of a changed view go in its cells), or the line "No user-visible change"; the `pr-body` job checks the headings only, so a body in the older form passes.
 
 ## Publishing to npm
 
