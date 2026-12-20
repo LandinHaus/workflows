@@ -345,6 +345,15 @@ self_test() {
   jq -e '.required_checks == ["check","e2e"] and (.allowlist | index("crate-ci/typos@*") and index("anchore/scan-action@*"))
     and .repo.allow_merge_commit == false and .environments.npm == ["main"]' <<<"$w" >/dev/null
   jq -e '.required_checks == ["check"]' <<<"$(repo_want CedarLoom/brand)" >/dev/null
+  # the release refs of CedarLoom/cedarloom: three rulesets beside the defaults; the release App is the only bypass actor, of the
+  # two rulesets that let it create a plugin tag and update stable; the rules that forbid force pushes, deletion and a moved tag have none
+  w=$(repo_want CedarLoom/cedarloom)
+  jq -e '(.rulesets | keys) == ["main","release refs: only the release App creates plugin tags","release refs: only the release App updates stable","stable: no force push or delete","tags: no move or delete"]
+    and ([.rulesets[] | select((.bypass_actors // []) | length > 0)] | length) == 2
+    and all(.rulesets[].bypass_actors // []; all(.actor_id == 5814910 and .actor_type == "Integration"))
+    and (.rulesets["stable: no force push or delete"] | (.bypass_actors // []) == [] and (.rules | map(.type) == ["non_fast_forward","deletion"]))
+    and (.rulesets["release refs: only the release App creates plugin tags"].rules | map(.type) == ["creation"])
+    and (.rulesets["release refs: only the release App updates stable"].rules | map(.type) == ["update"])' <<<"$w" >/dev/null
   if repo_want nobody/nothing >/dev/null 2>&1; then return 1; fi
   # the organization allowlist is the union of its repositories' allowlists, and only its own
   got=$(org_allowlist RangeFoundry)
