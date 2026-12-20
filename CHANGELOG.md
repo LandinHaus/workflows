@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.16.0](https://github.com/LandinHaus/workflows/compare/v0.15.0...v0.16.0) (2026-12-20)
+
+
+### Features
+
+* **settings:** manage the settings of the five owners as code ([#107](https://github.com/LandinHaus/workflows/issues/107)) ([fc99c9c](https://github.com/LandinHaus/workflows/commit/fc99c9c223d78e053ee896e6adc93df51d827587))
+* **settings:** rulesets for the generated release refs of CedarLoom/cedarloom ([#111](https://github.com/LandinHaus/workflows/issues/111)) ([1d31aab](https://github.com/LandinHaus/workflows/commit/1d31aab1a0ec9ed4ec8ac644008f74d53221ba74))
+
+
+### Bug fixes
+
+* **settings:** organization repositories read the organization allowlist, and the plan reads merge settings ([#108](https://github.com/LandinHaus/workflows/issues/108)) ([a8d95e0](https://github.com/LandinHaus/workflows/commit/a8d95e09d5fa056d154e7445840ffb109ab14a77))
+
+
+### Documentation
+
+* **templates:** the Summary of a pull request shows a Before | After table ([#113](https://github.com/LandinHaus/workflows/issues/113)) ([eeb9e7a](https://github.com/LandinHaus/workflows/commit/eeb9e7a664364851a649ac6e7e29bade6a993567))
+
 ## [0.15.0](https://github.com/LandinHaus/workflows/compare/v0.14.2...v0.15.0) (2026-12-19)
 
 
