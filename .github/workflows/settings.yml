@@ -74,14 +74,15 @@ jobs:
           GH_TOKEN_LandinHaus: ${{ steps.landinhaus.outputs.token }}
           GH_TOKEN_filamend: ${{ steps.filamend.outputs.token }}
           GH_TOKEN_eikelandin: ${{ steps.eikelandin.outputs.token }}
-        # The report holds every line but `ok`; the step fails after writing it when the plan has errors.
+        # The report holds every line but `ok` and `note` (the plan counts those); the step fails after writing it when the
+        # plan has errors.
         run: |
           rc=0
           bash scripts/settings.sh plan > "$RUNNER_TEMP/plan.txt" || rc=$?
           cat "$RUNNER_TEMP/plan.txt"
           eof=EOF_$(openssl rand -hex 16)
-          { echo "report<<$eof"; { grep -vE '^  ok ' "$RUNNER_TEMP/plan.txt" || true; } | head -c 60000; echo; echo "$eof"; } >> "$GITHUB_OUTPUT"
-          { echo '## Settings plan'; echo; echo '```text'; { grep -vE '^  ok ' "$RUNNER_TEMP/plan.txt" || true; }; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "report<<$eof"; { grep -vE '^  (ok|note) ' "$RUNNER_TEMP/plan.txt" || true; } | head -c 60000; echo; echo "$eof"; } >> "$GITHUB_OUTPUT"
+          { echo '## Settings plan'; echo; echo '```text'; { grep -vE '^  (ok|note) ' "$RUNNER_TEMP/plan.txt" || true; }; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
   # One open issue holds the newest drift: opened or updated when the nightly plan finds a change, an owner step or an
@@ -165,5 +166,5 @@ jobs:
           rc=0
           bash scripts/settings.sh apply > "$RUNNER_TEMP/apply.txt" || rc=$?
           cat "$RUNNER_TEMP/apply.txt"
-          { echo '## Settings apply'; echo; echo '```text'; { grep -vE '^  ok ' "$RUNNER_TEMP/apply.txt" || true; }; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '## Settings apply'; echo; echo '```text'; { grep -vE '^  (ok|note) ' "$RUNNER_TEMP/apply.txt" || true; }; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
