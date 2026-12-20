@@ -118,6 +118,30 @@ repos:
       github-pages: ['main']
       npm: ['main']
       release: ['main']
+    # The generated plugin ref of the release (handbook decision 0023): the release workflow writes the branch stable and the tags
+    # plugin-v<x.y.z> with the token of the App cedarloom-release (5814910), the only bypass actor. It cannot force push to
+    # stable, delete it or move a tag: the rules of those are in rulesets without a bypass actor.
+    rulesets:
+      'stable: no force push or delete':
+        target: branch
+        include: ['refs/heads/stable']
+        rules:
+          - type: non_fast_forward
+          - type: deletion
+      'release refs: only the release App updates stable':
+        target: branch
+        include: ['refs/heads/stable']
+        bypass_actors:
+          - { actor_id: 5814910, actor_type: Integration, bypass_mode: always }
+        rules:
+          - type: update
+      'release refs: only the release App creates plugin tags':
+        target: tag
+        include: ['refs/tags/plugin-v*']
+        bypass_actors:
+          - { actor_id: 5814910, actor_type: Integration, bypass_mode: always }
+        rules:
+          - type: creation
   CedarLoom/cedarloom-cswap:
     allowlist: ['CedarLoom/.github/.github/workflows/*@*', 'LandinHaus/workflows/.github/workflows/*@*', 'LandinHaus/workflows/actions/*@*', 'googleapis/release-please-action@*', 'ossf/scorecard-action@*', 're-actors/alls-green@*']
     environments:
