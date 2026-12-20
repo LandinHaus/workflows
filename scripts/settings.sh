@@ -193,9 +193,10 @@ scope_of() {
     exclude: (.conditions.ref_name.exclude // [] | sort)}'
 }
 # ruleset <repo> <name> <ruleset want> <required checks JSON>: the repository's ruleset of that name is active, covers
-# the file's refs with the file's bypass actors (none by default), and holds desired_rules.
+# the file's refs with the file's bypass actors (none by default), and holds desired_rules. GitHub leaves bypass_actors
+# out for a token without write access (the plan App): then they are a note, never a change, and apply writes nothing.
 ruleset() {
-  local r=$1 name=$2 w=$3 req=$4 id cur want got db scope wscope body resp
+  local r=$1 name=$2 w=$3 req=$4 id cur want got db scope wscope body resp hidden=""
   # shellcheck disable=SC2015 # either read failing is the same error
   db=$(api "repos/$r" --jq .default_branch 2>/dev/null) &&
     id=$(api "repos/$r/rulesets?includes_parents=false&per_page=100" --jq ".[] | select(.source_type == \"Repository\" and .name == $(jq -Rn --arg n "$name" '$n')) | .id" 2>/dev/null) ||
@@ -207,12 +208,18 @@ ruleset() {
   got=$(jq -c '.rules // []' <<<"$cur")
   scope=$(scope_of "$db" <<<"$cur")
   wscope=$(jq -c '{enforcement: "active", target, bypass_actors: (.bypass_actors // []), conditions: {ref_name: {include, exclude: []}}}' <<<"$w" | scope_of "$db")
+  if [ -n "$id" ] && ! jq -e 'has("bypass_actors")' <<<"$cur" >/dev/null; then
+    hidden=1; say "  note   ruleset '$name': bypass actors not readable with this token"
+    scope=$(jq -cS 'del(.bypass_actors)' <<<"$scope"); wscope=$(jq -cS 'del(.bypass_actors)' <<<"$wscope")
+  fi
   if [ "$scope" = "$wscope" ] && rules_match "$want" "$got"; then say "  ok     ruleset '$name'"; return 0; fi
   CHANGES=$((CHANGES + 1))
   say "  change ruleset '$name' ${id:-(new)}"
   [ "$scope" = "$wscope" ] || { say "         scope now:  $scope"; say "         scope want: $wscope"; }
   rules_match "$want" "$got" || { say "         rules now:"; describe_rules "$got"; say "         rules want:"; describe_rules "$want"; }
   [ "$MODE" = apply ] || return 0
+  # a write would replace bypass actors nobody could compare; the apply App, with write access, reads them
+  [ -z "$hidden" ] || { err "$r: ruleset '$name': bypass actors not readable with this token; not applied"; return 0; }
   body=$(jq -nc --arg n "$name" --argjson w "$w" --argjson rules "$want" '{name: $n, target: $w.target, enforcement: "active",
     conditions: {ref_name: {include: $w.include, exclude: []}}, bypass_actors: ($w.bypass_actors // []), rules: $rules}')
   if [ -n "$id" ]; then resp=$(api_body PUT "repos/$r/rulesets/$id" "$body") || { err "$r: ruleset '$name': apply failed"; return 0; }
@@ -394,7 +401,7 @@ sweep() {
     elif ! fork_floor false "$have"; then err "$r: outside contributors' fork pull requests run unapproved ($have); add it to settings/github.yml"; fi
   done 3<<<"$list"
   # after the public ones, so a position tells nothing about where a name sorts among them
-  for r in "${privates[@]}"; do
+  for r in ${privates[@]+"${privates[@]}"}; do # bash 3.2 (macOS) calls an empty array unbound under set -u
     n=$((n + 1)); say "-- $(private_name "$r" "$n" "${#privates[@]}")"
     fork_policy "$r" true "$(jq -c .defaults <<<"$STATE")" "$(private_name "$r" "$n" "${#privates[@]}")"
   done
@@ -498,6 +505,32 @@ self_test() {
   SCOPE="" MODE=apply; rc=0; org_gate o/r >/dev/null || rc=$?; [ "$rc" = 2 ]; [ "$ERRORS" = 2 ]
   api() { return 1; }
   MODE=plan; rc=0; org_gate o/r >/dev/null || rc=$?; [ "$rc" = 2 ]; [ "$ERRORS" = 3 ]
+  # a ruleset read without bypass_actors (a token without write access): a note, not a change; apply writes nothing
+  local wrote; wrote=$(mktemp); local rs='{"target":"branch","include":["refs/heads/stable"],"bypass_actors":[{"actor_id":5,"actor_type":"Integration","bypass_mode":"always"}],"rules":[{"type":"update"}]}'
+  local live='{"id":1,"enforcement":"active","target":"branch","conditions":{"ref_name":{"include":["refs/heads/stable"],"exclude":[]}},"rules":[{"type":"update"}]}'
+  # shellcheck disable=SC2329 # called by ruleset
+  api() {
+    case $1 in
+      repos/o/r) echo '{"default_branch":"main"}' ;;
+      repos/o/r/rulesets/1) echo "$live" ;;
+      repos/o/r/rulesets*) echo '[{"id":1,"name":"t","source_type":"Repository"}]' ;;
+    esac | if [ "${2:-}" = --jq ]; then jq -r "$3"; else cat; fi
+  }
+  # shellcheck disable=SC2329 # called by ruleset
+  api_body() { printf '%s' "$3" > "$wrote"; echo '{"id":1}'; }
+  MODE=plan CHANGES=0 ERRORS=0
+  [ "$(ruleset o/r t "$rs" '[]')" = "$(printf '%s\n' "  note   ruleset 't': bypass actors not readable with this token" "  ok     ruleset 't'")" ]
+  ruleset o/r t "$rs" '[]' >/dev/null; [ "$CHANGES" = 0 ]
+  live=$(jq -c '.rules = [{"type":"deletion"}]' <<<"$live")
+  MODE=apply; ruleset o/r t "$rs" '[]' >/dev/null; [ "$CHANGES" = 1 ]; [ "$ERRORS" = 1 ]; [ ! -s "$wrote" ]
+  # readable and the same: ok; readable without the file's bypass actor: a change, and apply writes the file's actors
+  live=$(jq -c '.rules = [{"type":"update"}] | .bypass_actors = [{"actor_id":5,"actor_type":"Integration","bypass_mode":"always"}]' <<<"$live")
+  MODE=plan CHANGES=0; ruleset o/r t "$rs" '[]' >/dev/null; [ "$CHANGES" = 0 ]
+  live=$(jq -c '.bypass_actors = []' <<<"$live")
+  ruleset o/r t "$rs" '[]' >/dev/null; [ "$CHANGES" = 1 ]
+  MODE=apply; ruleset o/r t "$rs" '[]' >/dev/null
+  jq -e '.bypass_actors == [{"actor_id":5,"actor_type":"Integration","bypass_mode":"always"}]' "$wrote" >/dev/null
+  rm -f "$wrote"
   say "self-test ok"
 }
 
