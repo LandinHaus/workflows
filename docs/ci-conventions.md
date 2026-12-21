@@ -235,7 +235,7 @@ jobs:
 
 ## Scheduled run failures
 
-`failure-issue.yml` keeps one open issue, `Scheduled run failed: <workflow name>`, while a workflow's scheduled run fails: the first failed run opens it, each later failed run adds a comment with its link, and the next run that passes closes it. The caller runs it as its last job, on `schedule` only, lists every job of the run in `needs` and grants `issues: write`; `failed` is true when one of them failed. The job stays out of `needs` of `check`, which a scheduled run does not gate.
+`failure-issue.yml` keeps one open issue, `Scheduled run failed: <workflow name>`, while a workflow's scheduled run fails: the first failed run opens it, each later failed run adds a comment with its link, and the next run that passes closes it. The caller runs it as its last job, on `schedule` only, lists every job of the run in `needs` and grants `issues: write`; `failed` is true when one of them failed. The job stays out of `needs` of `check`, which a scheduled run does not gate. A rerun of a run (attempt 2 and up) changes no issue: it replays an older run, which would close the issue while a newer scheduled run fails, or reopen one a newer run closed. The next scheduled run decides.
 
 ```yaml
   failure-issue:
