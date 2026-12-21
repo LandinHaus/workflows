@@ -1,7 +1,7 @@
 name: CI
 
-# This repository runs the gates it publishes, from the same commit (`./` calls), plus the templates check, site-broken
-# and the self-tests.
+# This repository runs the gates it publishes, from the same commit (`./` calls), plus site-broken and the self-tests,
+# which include the templates check.
 # A corrected title or body turns `check` green by rerunning the failed jobs: no push, no `edited` trigger.
 on:
   push:
@@ -81,65 +81,6 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/codeql.yml # zizmor: ignore[self-repository] actionlint checks inputs of ./ calls only
-
-  # Each template calls the shared workflows by the published path. Rewritten to the local path, actionlint checks
-  # the inputs a template passes against the workflows of this commit, so an interface change that breaks a template
-  # fails here. A failure also starts sync-template-pins.yml on a Dependabot pull request, which copies the bumped pins
-  # into the templates.
-  templates:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Dependabot bumps only .github/workflows, so a template that pins an action (by its owner/repo) at another SHA
-      # than they do has fallen behind. An action that no workflow uses, such as ossf/scorecard-action, is a manual bump.
-      - name: Templates pin the SHAs of .github/workflows
-        run: |
-          awk '
-            match($0, /uses: [^ @.]+\/[^ @]+@[0-9a-f]+/) {
-              split(substr($0, RSTART + 6, RLENGTH - 6), ref, "@")
-              split(ref[1], name, "/")
-              repo = name[1] "/" name[2]
-              if (FILENAME ~ /^\.github\//) {
-                if (index(pins[repo], ref[2]) == 0) pins[repo] = pins[repo] " " ref[2]
-                next
-              }
-              if (repo in pins && index(pins[repo], ref[2]) == 0) {
-                printf "::error file=%s,line=%d::%s is pinned at %s; .github/workflows pins it at%s\n", FILENAME, FNR, repo, ref[2], pins[repo]
-                bad = 1
-              }
-            }
-            END { exit bad }' .github/workflows/*.yml templates/*.yml
-      - name: actionlint on the templates
-        env:
-          ACTIONLINT_VERSION: 1.7.12
-          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-          SHELLCHECK_VERSION: 0.11.0
-          SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
-        run: |
-          set -eu
-          archive="$RUNNER_TEMP/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o "$archive"
-          printf '%s  %s\n' "$ACTIONLINT_SHA256" "$archive" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/actionlint"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/actionlint" actionlint
-          sc="$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
-          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" -o "$sc"
-          printf '%s  %s\n' "$SHELLCHECK_SHA256" "$sc" | sha256sum -c -
-          tar -xJf "$sc" -C "$RUNNER_TEMP" "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
-          export PATH="$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}:$PATH"
-          shellcheck --version | grep -qx "version: ${SHELLCHECK_VERSION}"
-          for f in templates/*.yml; do
-            name=$(basename "$f")
-            [ "$name" = dependabot.yml ] && continue
-            sed -E -e 's#LandinHaus/workflows/(\.github/workflows/[a-z0-9-]+\.yml)@[^ ]+#./\1#' \
-              -e 's#LandinHaus/workflows/(actions/[a-z0-9-]+)@[^ ]+#./\1#' "$f" > ".github/workflows/template-$name"
-          done
-          "$RUNNER_TEMP/actionlint/actionlint" -color -shellcheck=shellcheck .github/workflows/template-*.yml
 
   # A called workflow cannot be allowed to fail, so this job reads the serve and gate run blocks and the input defaults
   # of the site job from gates.yml of this commit and runs them on test/site-broken. Each gate has to exit 1 with its
@@ -227,9 +168,10 @@ jobs:
   # publish-npm: the publish step of publish-npm.yml with stubs of npm and pnpm: a package that is not on npm yet is
   # skipped, every other one publishes, and an npm error other than E404 fails.
   # settings: the merges and comparisons of scripts/settings.sh on settings/github.yml, offline (yq of the runner).
+  # templates: the pins and the actionlint of the templates, the last steps.
   self-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -267,10 +209,62 @@ jobs:
       - if: ${{ !cancelled() }}
         name: settings.sh reads settings/github.yml and compares rulesets and allowlists
         run: bash scripts/settings.sh --self-test
+      # The templates: each calls the shared workflows by the published path. A drifted pin fails the first step, which
+      # starts sync-template-pins.yml on a Dependabot pull request, which copies the bumped pins into the templates.
+      # Rewritten to the local path, actionlint checks the inputs a template passes against the workflows of this
+      # commit, so an interface change that breaks a template fails here. It writes template-*.yml into
+      # .github/workflows and so runs last.
+      # Dependabot bumps only .github/workflows, so a template that pins an action (by its owner/repo) at another SHA
+      # than they do has fallen behind. An action that no workflow uses, such as ossf/scorecard-action, is a manual bump.
+      - if: ${{ !cancelled() }}
+        name: Templates pin the SHAs of .github/workflows
+        run: |
+          awk '
+            match($0, /uses: [^ @.]+\/[^ @]+@[0-9a-f]+/) {
+              split(substr($0, RSTART + 6, RLENGTH - 6), ref, "@")
+              split(ref[1], name, "/")
+              repo = name[1] "/" name[2]
+              if (FILENAME ~ /^\.github\//) {
+                if (index(pins[repo], ref[2]) == 0) pins[repo] = pins[repo] " " ref[2]
+                next
+              }
+              if (repo in pins && index(pins[repo], ref[2]) == 0) {
+                printf "::error file=%s,line=%d::%s is pinned at %s; .github/workflows pins it at%s\n", FILENAME, FNR, repo, ref[2], pins[repo]
+                bad = 1
+              }
+            }
+            END { exit bad }' .github/workflows/*.yml templates/*.yml
+      - if: ${{ !cancelled() }}
+        name: actionlint on the templates
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          SHELLCHECK_VERSION: 0.11.0
+          SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+        run: |
+          set -eu
+          archive="$RUNNER_TEMP/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" "$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/actionlint"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/actionlint" actionlint
+          sc="$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" -o "$sc"
+          printf '%s  %s\n' "$SHELLCHECK_SHA256" "$sc" | sha256sum -c -
+          tar -xJf "$sc" -C "$RUNNER_TEMP" "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+          export PATH="$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}:$PATH"
+          shellcheck --version | grep -qx "version: ${SHELLCHECK_VERSION}"
+          for f in templates/*.yml; do
+            name=$(basename "$f")
+            [ "$name" = dependabot.yml ] && continue
+            sed -E -e 's#LandinHaus/workflows/(\.github/workflows/[a-z0-9-]+\.yml)@[^ ]+#./\1#' \
+              -e 's#LandinHaus/workflows/(actions/[a-z0-9-]+)@[^ ]+#./\1#' "$f" > ".github/workflows/template-$name"
+          done
+          "$RUNNER_TEMP/actionlint/actionlint" -color -shellcheck=shellcheck .github/workflows/template-*.yml
 
   check:
     if: always()
-    needs: [scope, gates, templates, site-broken, self-tests]
+    needs: [scope, gates, site-broken, self-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
