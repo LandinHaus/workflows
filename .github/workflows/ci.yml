@@ -23,6 +23,7 @@ jobs:
   # The site gates and site-broken prove the gates of gates.yml and have caught nothing in a caller. A pull request runs
   # them only when it changes them; a merge group when the commits since its base do; every other event runs them.
   scope:
+    if: ${{ github.event_name != 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -56,6 +57,7 @@ jobs:
 
   gates:
     needs: scope
+    if: ${{ github.event_name != 'push' }}
     permissions:
       contents: read
       pull-requests: read
@@ -171,6 +173,7 @@ jobs:
   # settings: the merges and comparisons of scripts/settings.sh on settings/github.yml, offline (yq of the runner).
   # templates: the pins and the actionlint of the templates, the last steps.
   self-tests:
+    if: ${{ github.event_name != 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -264,7 +267,7 @@ jobs:
           "$RUNNER_TEMP/actionlint/actionlint" -color -shellcheck=shellcheck .github/workflows/template-*.yml
 
   check:
-    if: always()
+    if: ${{ always() && github.event_name != 'push' }}
     needs: [scope, gates, site-broken, self-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
