@@ -3,7 +3,9 @@ name: Failure issue
 # Reusable: one open issue per workflow while its scheduled run fails, as the drift job of settings.yml keeps one for
 # the settings plan. The first failed run opens it, every later failed run adds a comment with its link, and the next run
 # that passes closes it. The caller runs it as its last job, `if: ${{ !cancelled() && github.event_name == 'schedule' }}`,
-# lists every job of the run in `needs`, and grants `issues: write`.
+# lists every job of the run in `needs`, and grants `issues: write`. A rerun (`run_attempt` above 1) changes no issue: it
+# replays an older run, which would close the issue while a newer scheduled run fails or reopen one a newer run closed;
+# the next scheduled run decides.
 on:
   workflow_call:
     inputs:
@@ -16,6 +18,7 @@ permissions: {}
 
 jobs:
   issue:
+    if: ${{ github.run_attempt == 1 }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
