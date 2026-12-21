@@ -143,7 +143,7 @@ Outputs, set when the run created a release. On a run without one, `released` is
 | `tag` | tag of the release, of the root package when it released, else of the first path in release-please's `paths_released` |
 | `version` | version of that release, for example `1.2.3` |
 
-Secret `RELEASE_APP_PRIVATE_KEY`, passed by name: the App's private key. The job runs in the environment `release`, so it reads the key and the variable `RELEASE_APP_CLIENT_ID` from that environment (checklist step 2). A caller passes `app-client-id` only for an App whose client ID is kept elsewhere.
+Secret `RELEASE_APP_PRIVATE_KEY`, passed by name: the App's private key. The job runs in the environment `release`, so it reads the key and the variable `RELEASE_APP_CLIENT_ID` from that environment (checklist step 2). A caller passes `app-client-id` only for an App whose client ID is kept elsewhere. The App holds Contents, Pull requests, Issues and Workflows write: the API refuses to create a release with `403 Resource not accessible by integration` when the released commit adds or modifies a file under `.github/workflows/` relative to the default branch, which a run after a later merge, or a rerun, meets whenever main changed a workflow since (https://docs.github.com/en/rest/releases/releases#create-a-release). Grant the App Workflows write and accept it on each owner before a caller's pin moves here: the token step fails when the installation lacks a permission it asks for.
 
 ```yaml
 jobs:

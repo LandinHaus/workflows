@@ -80,6 +80,9 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-issues: write
+          # Creating a release 403s when its commit differs from the default branch in .github/workflows/, as it does in a
+          # run after a later merge or in a rerun once main changed a workflow (docs/ci-conventions.md, release-please.yml).
+          permission-workflows: write
       - id: release
         uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         with:
