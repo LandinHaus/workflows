@@ -4,9 +4,11 @@ name: Pin auto-merge
 # LandinHaus/workflows, by a minor or patch update, with every commit by Dependabot, it turns on auto-merge; the ruleset
 # merges once `check` is green. Any other pull request waits for the owner. Needs the
 # repository setting "Allow auto-merge" and the Dependabot group `workflows` (templates/dependabot.yml).
-# Copy it only once the ruleset requires `check`; before that GitHub refuses auto-merge and the job fails.
+# Copy it only once the ruleset requires `check`; before that GitHub refuses auto-merge and the job fails. The path filter
+# starts it only for a pull request that changes a workflow, where a pin update lives.
 on:
   pull_request:
+    paths: ['.github/workflows/**']
 permissions: {}
 jobs:
   pin-auto-merge:

@@ -1,0 +1,43 @@
+name: Failure issue
+
+# Reusable: one open issue per workflow while its scheduled run fails, as the drift job of settings.yml keeps one for
+# the settings plan. The first failed run opens it, every later failed run adds a comment with its link, and the next run
+# that passes closes it. The caller runs it as its last job, `if: ${{ !cancelled() && github.event_name == 'schedule' }}`,
+# lists every job of the run in `needs`, and grants `issues: write`.
+on:
+  workflow_call:
+    inputs:
+      failed:
+        type: boolean
+        required: true
+        description: true when a job of the caller's run failed.
+
+permissions: {}
+
+jobs:
+  issue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKFLOW: ${{ github.workflow }}
+          FAILED: ${{ inputs.failed }}
+        run: |
+          set -euo pipefail
+          title="Scheduled run failed: $WORKFLOW"
+          issue=$(gh issue list --state open --limit 100 --search "in:title \"$title\"" --json number,title \
+            | jq -r --arg t "$title" '.[] | select(.title == $t) | .number' | head -n 1)
+          if [ "$FAILED" != true ]; then
+            [ -z "$issue" ] || gh issue close "$issue" --comment "The scheduled run $RUN_URL passes."
+            exit 0
+          fi
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "The scheduled run $RUN_URL fails again."
+          else
+            gh issue create --title "$title" --body "The scheduled run $RUN_URL fails. This issue stays open while the scheduled run fails; the next one that passes closes it."
+          fi

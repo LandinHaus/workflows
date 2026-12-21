@@ -7,10 +7,11 @@ Shared GitHub Actions workflows that give a repository its pull-request gates, C
 
 | Workflow | What it does | Caller grants |
 |---|---|---|
-| `gates.yml` | actionlint and zizmor on the workflows and, with `em-dash-emoji`, em dashes and emojis in tracked text files (one job, `static`), dependency review with a license allow-list, Conventional Commits pull request titles; optional axe, Lighthouse CI and broken-link gates on the built site; with `pr-body`, the pull request body | `contents: read`, `pull-requests: read` |
+| `gates.yml` | actionlint and zizmor on the workflows and, with `em-dash-emoji`, em dashes and emojis in tracked text files, dependency review with a license allow-list, Conventional Commits pull request titles, also in a merge group (one job, `static`); optional axe, Lighthouse CI and broken-link gates on the built site; with `pr-body`, the pull request body | `contents: read`, `pull-requests: read` |
 | `codeql.yml` | CodeQL advanced setup for a JSON list of languages | `security-events: write`, `contents: read`, `actions: read` |
 | `release-please.yml` | release-please with the release GitHub App token: one release pull request, then the tag and the GitHub Release | `contents: write`, `pull-requests: write`, `issues: write` |
 | `release-pr.yml` | tells the caller whether a release pull request changes only versions and changelogs, so its heavy jobs can skip ([Release pull requests](docs/ci-conventions.md#release-pull-requests)) | `contents: read` |
+| `failure-issue.yml` | keeps one open issue while a workflow's scheduled run fails, and closes it when a later scheduled run passes ([Scheduled run failures](docs/ci-conventions.md#scheduled-run-failures)) | `issues: write` |
 | `pin-auto-merge.yml` | turns on auto-merge for Dependabot pull requests that change only the pins of this repository by a minor or patch update, with every commit by Dependabot | `contents: write`, `pull-requests: write` |
 | `publish-npm.yml` | publishes the npm packages of a release tag with provenance through npm trusted publishing, with no npm token | `contents: read`, `id-token: write` |
 | `actions/finish-release` | composite action after release-please: names the GitHub Release `<repository> v<version>` and rewrites its notes as one flat list | `contents: write` |
