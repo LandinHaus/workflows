@@ -24,6 +24,7 @@ jobs:
     with:
       pr-body: true
   codeql:
+    if: ${{ github.event_name != 'merge_group' }}
     permissions: { security-events: write, contents: read, actions: read }
     uses: LandinHaus/workflows/.github/workflows/codeql.yml@<release-sha> # <version>
     with:

@@ -22,7 +22,7 @@ The rules a repository follows when it calls the workflows of `LandinHaus/workfl
   ```
 - No workflow-level `paths:` filter on a workflow that reports a required check: a skipped workflow leaves the check pending.
 - A required check that never reported blocks every merge, so the ruleset with `check` is applied after `ci.yml` ran once.
-- CodeQL stays out of `needs`: the ruleset's code scanning rule enforces its result.
+- CodeQL stays out of `needs`: the ruleset's code scanning rule enforces its result. The `codeql` job skips on `merge_group` (`if: ${{ github.event_name != 'merge_group' }}`): the rule does not gate a merge group, and CodeQL scans the merged tree on `push` to `main`.
 
 ## What runs and why
 
@@ -34,7 +34,7 @@ A check stays when it catches a fault no other job catches, or is a control the 
 | dependency review (a step of `static`) | pull requests | vulnerabilities and licenses of new dependencies, required by the owner | 4 s |
 | pull request title (a step of `static`) | pull requests and merge groups | release-please versions and the changelog come from the squash title; a wrong title releases nothing, silently, and a title edited after the last pull request run is caught in the queue | 4 s |
 | pull request body (`pr-body`, opt in) | pull requests not opened by a bot | caught the missing `## Risk`, `## Linked issue` and the other template headings three times, each fixed by an edit | 3 s |
-| CodeQL | every event | required by the owner | 40 s |
+| CodeQL | every event except a merge group | required by the owner; the code scanning rule gates the pull request, not the merge group | 40 s |
 | site gates (`a11y`, `perf`, `links`, opt in) | callers that build a site | no caller has turned them on; this repository proves them on `test/site` and `test/site-broken`, only on a pull request that changes them | 69 s and 63 s |
 | `templates`, `self-tests` | this repository | `templates` fails when a template pin drifts, which starts `sync-template-pins.yml`, and runs actionlint on the templates; `self-tests` runs the scripts under `test/` that callers install or run | 7 s and 14 s |
 
