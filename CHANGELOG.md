@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.17.0](https://github.com/LandinHaus/workflows/compare/v0.16.0...v0.17.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **release:** the release token asks for the Workflows permission, which create-a-release needs after main changed a workflow ([#122](https://github.com/LandinHaus/workflows/issues/122))
+* **gates:** dependency review and the title check run in the static job, the title is checked in a merge group, and a failed scheduled run opens one issue ([#119](https://github.com/LandinHaus/workflows/issues/119))
+
+### Features
+
+* **gates:** dependency review and the title check run in the static job, the title is checked in a merge group, and a failed scheduled run opens one issue ([#119](https://github.com/LandinHaus/workflows/issues/119)) ([1bc6bec](https://github.com/LandinHaus/workflows/commit/1bc6bec7b6e63cc7c9b1a49154b49c1c100d5cb9))
+
+
+### Bug fixes
+
+* **release:** the release token asks for the Workflows permission, which create-a-release needs after main changed a workflow ([#122](https://github.com/LandinHaus/workflows/issues/122)) ([d8ac34b](https://github.com/LandinHaus/workflows/commit/d8ac34bc09588b3db1ac715c43f313d8eb686b9d))
+* **settings:** every fork pull request from an outside contributor waits for approval, on every repository of the five owners ([#114](https://github.com/LandinHaus/workflows/issues/114)) ([8956193](https://github.com/LandinHaus/workflows/commit/8956193597fb184f7ab60588533b4bb045aa565a))
+
 ## [0.16.0](https://github.com/LandinHaus/workflows/compare/v0.15.0...v0.16.0) (2026-12-20)
 
 
