@@ -220,6 +220,8 @@ jobs:
   # sync-template-pins: syncing shared action pins from .github/workflows into templates/*.yml on a fixture branch.
   # tsconfig-standard: bin/tsconfig-standard.mjs, which other repositories install from a release tag, on passing and
   # failing projects.
+  # pr-title: the title step of gates.yml for a merge group, on stubbed pull request titles: a valid type, scope and subject
+  # passes; any other title, and a group branch without a pull request number, fail.
   # release-pr: the check of release-pr.yml on release pull requests built in a scratch repository: versions and
   # changelogs alone are light, every other change runs full CI, and a version that does not increase fails.
   # publish-npm: the publish step of publish-npm.yml with stubs of npm and pnpm: a package that is not on npm yet is
@@ -254,6 +256,9 @@ jobs:
         name: tsconfig-standard passes the standard and fails each departure
         run: bash test/tsconfig-standard/run.sh
       - if: ${{ !cancelled() }}
+        name: The title step of gates.yml checks a merge group's pull request title
+        run: bash test/pr-title/run.sh
+      - if: ${{ !cancelled() }}
         name: release-pr.yml is light only for versions and changelogs
         run: bash test/release-pr/run.sh
       - if: ${{ !cancelled() }}
@@ -273,3 +278,13 @@ jobs:
         with:
           jobs: ${{ toJSON(needs) }}
           allowed-skips: site-broken
+
+  # One open issue while the weekly run fails (failure-issue.yml); it closes when the next weekly run passes.
+  failure-issue:
+    needs: [check, codeql]
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/failure-issue.yml # zizmor: ignore[self-repository] actionlint checks inputs of ./ calls only
+    with:
+      failed: ${{ contains(needs.*.result, 'failure') }}

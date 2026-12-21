@@ -3,7 +3,9 @@ name: Sync template pins
 # After a failed CI run on a Dependabot pull request, if .github/workflows bumped a shared action that templates/ also
 # pins, commit the same SHA and version comment to templates/ on that branch so the `templates` job of ci.yml turns
 # green. Uses workflow_run (not pull_request_target, which GitHub blocks by default in public repositories) on the
-# default branch, gated to dependabot[bot] pull_request runs on dependabot/* branches of this repository. No file from
+# default branch, started only by runs of CI on dependabot/* branches (the trigger's `branches` filter: no run starts
+# for any other branch) and gated again, as the one privileged workflow here, to dependabot[bot] pull_request runs on
+# dependabot/* branches of this repository. No file from
 # the pull request is checked out or executed. Commits through GitHub's createCommitOnBranch mutation (verified
 # signature) with `[dependabot skip]` in the commit body (so Dependabot can still rebase) using the release GitHub App
 # token (contents: write only), so CI runs on the new commit automatically.
@@ -12,6 +14,7 @@ on:
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [CI]
     types: [completed]
+    branches: ['dependabot/**']
 
 permissions: {}
 

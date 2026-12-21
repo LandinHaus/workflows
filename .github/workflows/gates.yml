@@ -2,7 +2,8 @@ name: Gates
 
 # Reusable: the pull-request gates every repository runs. The caller grants `contents: read` and `pull-requests: read`
 # (a called workflow can only lower them) and lists this job in `needs` of its required `check`.
-# Jobs that need a pull request (dependency review, title, body) skip on `push`, `merge_group` and `schedule` and start
+# The steps that need a pull request (dependency review, title) skip on `push` and `schedule`; on `merge_group` the
+# title step checks the title of the queue entry's pull request. The body job skips outside a pull request and starts
 # no runner there.
 on:
   workflow_call:
@@ -56,12 +57,6 @@ on:
         type: boolean
         default: true
         description: Run dependency review. A private repository without GitHub Code Security passes false.
-      pr-title-only:
-        type: boolean
-        default: false
-        description: >-
-          Run only the pull request title check, for a repository that runs no other gate yet. The body check runs
-          whenever pr-body is true.
       a11y:
         type: boolean
         default: false
@@ -110,14 +105,14 @@ on:
 permissions: {}
 
 jobs:
-  # actionlint, zizmor and the em dash and emoji check share one runner: each takes under 20 s. Every step runs when an
-  # earlier one failed.
+  # actionlint, zizmor, the em dash and emoji check, dependency review and the title check share one runner: each takes
+  # under 20 s. Every step runs when an earlier one failed.
   static:
-    if: ${{ !inputs.pr-title-only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -201,40 +196,50 @@ jobs:
               print("::error title=Em dash or emoji::%d em dashes or emojis in tracked files, listed above. Use a colon, comma or parentheses for a dash, and words for an emoji." % found)
               sys.exit(1)
           print("No em dash and no emoji in tracked text files.")'
-
-  dependency-review:
-    if: ${{ github.event_name == 'pull_request' && inputs.dependency-review && !inputs.pr-title-only }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+      - if: ${{ !cancelled() && github.event_name == 'pull_request' && inputs.dependency-review }}
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: ${{ inputs.fail-on-severity }}
           fail-on-scopes: runtime, development, unknown
           allow-licenses: ${{ inputs.license-allow-list }}
           allow-dependencies-licenses: ${{ inputs.license-allow-packages }}
-
-  pr-title:
-    if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      pull-requests: read
-    steps:
-      - uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
+      - if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
         env:
           GITHUB_TOKEN: ${{ github.token }}
         with:
           types: ${{ inputs.pr-title-types }}
           subjectPattern: ${{ inputs.pr-title-subject-pattern }}
+      # A merge group carries no pull request payload for the action, so the title of the queue entry's pull request
+      # (its number is in the group's branch name, gh-readonly-queue/<base>/pr-<number>-<sha>) is read from the API and
+      # checked the same way: type, optional scope, `!`, and the subject pattern. The squash commit takes this title.
+      - if: ${{ !cancelled() && github.event_name == 'merge_group' }}
+        name: Pull request title of the merge group
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          GROUP_REF: ${{ github.ref }}
+          TYPES: ${{ inputs.pr-title-types }}
+          SUBJECT_PATTERN: ${{ inputs.pr-title-subject-pattern }}
+        run: |
+          set -euo pipefail
+          [[ $GROUP_REF =~ /pr-([0-9]+)-[0-9a-f]+$ ]] || { echo "::error title=Pull request title::no pull request number in $GROUP_REF"; exit 1; }
+          TITLE=$(gh api "repos/$REPO/pulls/${BASH_REMATCH[1]}" --jq .title) node -e '
+          const title = process.env.TITLE;
+          const types = process.env.TYPES.split("\n").map((t) => t.trim()).filter(Boolean);
+          const data = (s) => s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+          const fail = (why) => { console.log("::error title=Pull request title::" + data(why)); process.exit(1); };
+          const match = /^(\w+)(?:\(([^)]*)\))?!?: (.+)$/.exec(title);
+          if (!match) fail("The title \"" + title + "\" has no type, as in fix(scope): summary.");
+          if (!types.includes(match[1])) fail("The type \"" + match[1] + "\" is none of: " + types.join(", ") + ".");
+          if (process.env.SUBJECT_PATTERN && !new RegExp(process.env.SUBJECT_PATTERN).test(match[3])) fail("The subject \"" + match[3] + "\" does not match " + process.env.SUBJECT_PATTERN + ".");
+          console.log("The title \"" + title + "\" is valid.");'
 
   # The a11y, perf and links gates, against the caller's own build output served on 127.0.0.1, never a deployed site.
   # Each gate step runs when an earlier one failed, so one run reports every gate. The tools run from runner.temp, out
   # of reach of the caller's .npmrc and lighthouserc; their exact versions are bumped by hand.
   site:
-    if: ${{ (inputs.a11y || inputs.perf || inputs.links) && !inputs.pr-title-only }}
+    if: ${{ inputs.a11y || inputs.perf || inputs.links }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

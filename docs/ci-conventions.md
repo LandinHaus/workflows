@@ -30,9 +30,9 @@ A check stays when it catches a fault no other job catches, or is a control the 
 
 | Check | Runs on | Why it stays | Cost per run |
 |---|---|---|---|
-| actionlint, zizmor and the em dash and emoji check (job `static`, one runner) | every event | actionlint and zizmor audit the workflows, zizmor as the security audit the owner requires, and its weekly run reports new advisories for pinned actions; the em dash and emoji check (opt in) keeps both out of tracked text | 20 s |
-| dependency review | pull requests | vulnerabilities and licenses of new dependencies, required by the owner | 4 s |
-| pull request title | pull requests | release-please versions and the changelog come from the squash title; a wrong title releases nothing, silently | 4 s |
+| actionlint, zizmor, the em dash and emoji check, dependency review and the title check (job `static`, one runner) | every event; the last two on pull requests, the title also in a merge group | actionlint and zizmor audit the workflows, zizmor as the security audit the owner requires, and its weekly run reports new advisories for pinned actions; the em dash and emoji check (opt in) keeps both out of tracked text | 20 s |
+| dependency review (a step of `static`) | pull requests | vulnerabilities and licenses of new dependencies, required by the owner | 4 s |
+| pull request title (a step of `static`) | pull requests and merge groups | release-please versions and the changelog come from the squash title; a wrong title releases nothing, silently, and a title edited after the last pull request run is caught in the queue | 4 s |
 | pull request body (`pr-body`, opt in) | pull requests not opened by a bot | caught the missing `## Risk`, `## Linked issue` and the other template headings three times, each fixed by an edit | 3 s |
 | CodeQL | every event | required by the owner | 40 s |
 | site gates (`a11y`, `perf`, `links`, opt in) | callers that build a site | no caller has turned them on; this repository proves them on `test/site` and `test/site-broken`, only on a pull request that changes them | 69 s and 63 s |
@@ -42,7 +42,8 @@ There is no typos check and no tests guard. Focused and skipped tests are caught
 
 ## Events, permissions, timeouts, concurrency
 
-- `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). There is no `edited` type: it would rerun every job on each body edit, release-please's edit of the release pull request included. The title and body checks read the live pull request from the API, so "Re-run failed jobs" after a fix turns them green without a push. Every default branch requires GitHub's merge queue, so every workflow that defines a required check, and each job its `check` needs, runs on `merge_group` too: the queue waits for a check that never reports. Jobs that need a pull request (dependency review, title, body) skip on the other events and start no runner; a skipped job passes `check`. A job that filters by changed files reads a pull request's files from the API and a merge group's from the compare of `github.event.merge_group.base_sha` and `head_sha`, as the `scope` job of this repository's `ci.yml` does. `release-pr.yml` runs on `pull_request` only, so a merge group always runs full CI, also for a release pull request. CodeQL runs on `merge_group` too, so the merge group's tree is scanned; the `code_scanning` rule does not gate a merge group, and the CodeQL job stays out of `needs` of `check`. A concurrency group built from the pull request number or `github.ref` keeps a merge group (its own ref, `gh-readonly-queue/...`) apart from the pull request runs, and `cancel-in-progress` is true on `pull_request` only, so a merge group never cancels or is cancelled by a pull request run.
+- `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). There is no `edited` type: it would rerun every job on each body edit, release-please's edit of the release pull request included. The title and body checks read the live pull request from the API, so "Re-run failed jobs" after a fix turns them green without a push. Every default branch requires GitHub's merge queue, so every workflow that defines a required check, and each job its `check` needs, runs on `merge_group` too: the queue waits for a check that never reports. The dependency review and title steps of `static` run on pull requests only, and the `pr-body` job skips on every other event and starts no runner; a skipped job passes `check`. In a merge group the title step reads the title of the queue entry's pull request from the API (its number is in the group's branch name, `gh-readonly-queue/<base>/pr-<number>-<sha>`) and applies the same types and subject pattern, so a title edited after the last pull request run is checked before the squash commit takes it; no `edited` trigger is needed. A job that filters by changed files reads a pull request's files from the API and a merge group's from the compare of `github.event.merge_group.base_sha` and `head_sha`, as the `scope` job of this repository's `ci.yml` does. `release-pr.yml` runs on `pull_request` only, so a merge group always runs full CI, also for a release pull request. CodeQL runs on `merge_group` too, so the merge group's tree is scanned; the `code_scanning` rule does not gate a merge group, and the CodeQL job stays out of `needs` of `check`. A concurrency group built from the pull request number or `github.ref` keeps a merge group (its own ref, `gh-readonly-queue/...`) apart from the pull request runs, and `cancel-in-progress` is true on `pull_request` only, so a merge group never cancels or is cancelled by a pull request run.
+- `failure-issue.yml` keeps one open issue while the weekly run fails (section Scheduled run failures).
 - The weekly run lets CodeQL apply new queries and zizmor's online audits report new advisories for pinned actions on code that did not change. GitHub turns a schedule off in a public repository after 60 days without activity (https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - Every workflow starts with `permissions: {}` and grants per job what that job needs. A called workflow can only lower the permissions its caller grants, so the caller grants the union the called jobs need (the table in the README).
 - Every job sets `timeout-minutes` (gates 5, the site gates of `gates.yml` and the `site-broken` job of `ci.yml` 20, its `self-tests` job 10, CodeQL 30, npm publish 20, release-please 10, release-pr 5, finish-release 5, sync-template-pins 5, Pages build 30 and deploy 10, Scorecard 10).
@@ -57,7 +58,7 @@ There is no typos check and no tests guard. Focused and skipped tests are caught
 - The SHA of a release: `gh api repos/LandinHaus/workflows/commits/v0.1.0 --jq .sha`.
 - Releases of this repository are immutable; a published tag cannot move.
 - Dependabot keeps pins current with a cooldown of 3 days in every ecosystem (`templates/dependabot.yml`). The pins of `LandinHaus/workflows` have their own group, so they arrive as their own pull request.
-- `pin-auto-merge.yml` turns on auto-merge for that pull request when it changes nothing but those pins, by a minor or patch update, and Dependabot made every commit (author `dependabot[bot]`, committer `web-flow`, signature verified); the ruleset adds it to the merge queue once `check` is green, and the queue merges it. A major update, a pull request that also changes any other dependency, and one with a commit by anyone else wait for the owner; a run that finds one turns auto-merge off, also when the owner turned it on, and the owner turns it on again after the last push. Auto-merge is bound to the head commit the run checked, so a later push needs a run of its own.
+- The caller's `pin-auto-merge.yml` runs on `pull_request` with `paths: ['.github/workflows/**']`, so only a pull request that changes a workflow starts it. `pin-auto-merge.yml` turns on auto-merge for that pull request when it changes nothing but those pins, by a minor or patch update, and Dependabot made every commit (author `dependabot[bot]`, committer `web-flow`, signature verified); the ruleset adds it to the merge queue once `check` is green, and the queue merges it. A major update, a pull request that also changes any other dependency, and one with a commit by anyone else wait for the owner; a run that finds one turns auto-merge off, also when the owner turned it on, and the owner turns it on again after the last push. Auto-merge is bound to the head commit the run checked, so a later push needs a run of its own.
 - `pin-auto-merge.yml` goes only into a repository whose ruleset requires `check`. It calls the GraphQL mutation `enablePullRequestAutoMerge`, not `gh pr merge --auto`, which merges at once when no required check is pending (cli/cli#8792). Without a pending required check GitHub refuses the mutation (`Pull request is in unstable status` or `clean status`), the job fails and nothing merges (observed 2026-11-04 in #26 and #27).
 - Accepted risk: a compromised release of `LandinHaus/workflows` reaches every caller without a review, after the 3-day cooldown. Immutable releases, SHA pins, zizmor and the owner's review and merge of every workflow change an agent makes limit it.
 - zizmor's `dependabot-cooldown` audit asks for 7 days. `gates.yml` writes a zizmor config with 3 days when the repository has none; a repository with its own `zizmor.yml` sets `rules.dependabot-cooldown.config.days: 3` there.
@@ -79,7 +80,6 @@ There is no typos check and no tests guard. Focused and skipped tests are caught
 | `em-dash-emoji` | `false` | `true` fails when a tracked text file holds an em dash or an emoji (section Em dash and emoji) |
 | `em-dash-emoji-skip` | `**/CHANGELOG.md` | [git glob pathspecs](https://git-scm.com/docs/gitglossary#Documentation/gitglossary.txt-glob), one per line, of tracked files `em-dash-emoji` skips; the default skips the changelogs release-please writes |
 | `dependency-review` | `true` | dependency review on pull requests; `false` only in a private repository without GitHub Code Security (section Private repositories) |
-| `pr-title-only` | `false` | `true` runs only the pull request title check, for a repository that runs no other gate yet (section Title check alone); the body check still runs when `pr-body` is `true` |
 | `a11y` | `false` | `true` runs axe on `site-urls` of the built site and fails on a serious or critical violation (section Site gates) |
 | `perf` | `false` | `true` runs Lighthouse CI on `site-urls` of the built site and fails when a page misses a `perf-` budget |
 | `links` | `false` | `true` checks every HTML page of the built site for broken internal links |
@@ -233,17 +233,18 @@ jobs:
 | `output` | required | folder the build writes the site to, relative to the repository root, for example `build` |
 | `next-variable` | `SITE_NEXT` | name of the environment variable set to `true` for the build of `main` under `/next/`; the root build and a pull request build leave it unset, so the build sets its base path and other `/next/` settings from it |
 
-## Title check alone
+## Scheduled run failures
 
-A repository that runs none of the other gates yet calls `gates.yml` with `pr-title-only: true` from a workflow on `pull_request` with types `opened, reopened, synchronize`. The other gate jobs skip, and the required check is `<caller job> / pr-title`. The caller still grants `contents: read`, which the skipped jobs ask for:
+`failure-issue.yml` keeps one open issue, `Scheduled run failed: <workflow name>`, while a workflow's scheduled run fails: the first failed run opens it, each later failed run adds a comment with its link, and the next run that passes closes it. The caller runs it as its last job, on `schedule` only, lists every job of the run in `needs` and grants `issues: write`; `failed` is true when one of them failed. The job stays out of `needs` of `check`, which a scheduled run does not gate.
 
 ```yaml
-jobs:
-  conventional:
-    permissions: { contents: read, pull-requests: read }
-    uses: LandinHaus/workflows/.github/workflows/gates.yml@<release-sha> # <version>
+  failure-issue:
+    needs: [check, codeql]
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    permissions: { issues: write }
+    uses: LandinHaus/workflows/.github/workflows/failure-issue.yml@<release-sha> # <version>
     with:
-      pr-title-only: true
+      failed: ${{ contains(needs.*.result, 'failure') }}
 ```
 
 ## Site gates
