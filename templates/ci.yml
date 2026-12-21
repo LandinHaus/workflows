@@ -19,6 +19,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   gates:
+    if: ${{ github.event_name != 'push' }}
     permissions: { contents: read, pull-requests: read }
     uses: LandinHaus/workflows/.github/workflows/gates.yml@<release-sha> # <version>
     with:
@@ -30,7 +31,7 @@ jobs:
     with:
       languages: '["actions", "javascript-typescript"]'
   check:
-    if: always()
+    if: ${{ always() && github.event_name != 'push' }}
     needs: [gates]
     runs-on: ubuntu-latest
     timeout-minutes: 5
