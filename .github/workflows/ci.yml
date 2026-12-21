@@ -21,11 +21,12 @@ concurrency:
 
 jobs:
   # The site gates and site-broken prove the gates of gates.yml and have caught nothing in a caller. A pull request runs
-  # them only when it changes them; every other event runs them.
+  # them only when it changes them; a merge group when the commits since its base do; every other event runs them.
   scope:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       pull-requests: read
     outputs:
       site: ${{ steps.diff.outputs.site }}
@@ -36,13 +37,17 @@ jobs:
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           set -eu
+          case "$EVENT" in
+            pull_request) files=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/files" --jq '.[].filename') ;;
+            merge_group) files=$(gh api --paginate "repos/$REPO/compare/$BASE...$HEAD" --jq '.files[].filename') ;;
+            *) echo 'site=true' >> "$GITHUB_OUTPUT"; exit 0 ;;
+          esac
           site=true
-          if [ "$EVENT" = pull_request ]; then
-            files=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/files" --jq '.[].filename')
-            grep -qE '^(\.github/workflows/(gates|ci)\.yml$|test/site(-broken)?/)' <<< "$files" || site=false
-          fi
+          grep -qE '^(\.github/workflows/(gates|ci)\.yml$|test/site(-broken)?/)' <<< "$files" || site=false
           echo "site=$site" >> "$GITHUB_OUTPUT"
 
   gates:

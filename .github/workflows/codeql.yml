@@ -3,6 +3,7 @@ name: CodeQL
 # Reusable: CodeQL advanced setup. Switch default setup off in a repository that calls this, or the two collide.
 # The caller grants `security-events: write`, `contents: read` and `actions: read`. The ruleset enforces the result
 # (`required_code_scanning`), so this job stays out of `needs` of the caller's `check`.
+# The caller runs it on `merge_group` too: the ruleset's code scanning rule does not gate a merge group.
 # One build mode per call: a repository with a manual C or C++ build calls this twice, once per mode.
 on:
   workflow_call:
