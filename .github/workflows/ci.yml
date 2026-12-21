@@ -216,8 +216,8 @@ jobs:
       # .github/workflows and so runs last.
       # Dependabot bumps only .github/workflows, so a template that pins an action (by its owner/repo) at another SHA
       # than they do has fallen behind. An action that no workflow uses, such as ossf/scorecard-action, is a manual bump.
-      - if: ${{ !cancelled() }}
-        name: Templates pin the SHAs of .github/workflows
+      - name: Templates pin the SHAs of .github/workflows
+        if: ${{ !cancelled() }}
         run: |
           awk '
             match($0, /uses: [^ @.]+\/[^ @]+@[0-9a-f]+/) {
@@ -234,8 +234,8 @@ jobs:
               }
             }
             END { exit bad }' .github/workflows/*.yml templates/*.yml
-      - if: ${{ !cancelled() }}
-        name: actionlint on the templates
+      - name: actionlint on the templates
+        if: ${{ !cancelled() }}
         env:
           ACTIONLINT_VERSION: 1.7.12
           ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
