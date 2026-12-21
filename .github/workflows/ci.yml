@@ -76,6 +76,7 @@ jobs:
       em-dash-emoji: true
 
   codeql:
+    if: ${{ github.event_name != 'merge_group' }}
     permissions:
       security-events: write
       contents: read
