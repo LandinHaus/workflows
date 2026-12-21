@@ -43,7 +43,11 @@ jobs:
           set -eu
           case "$EVENT" in
             pull_request) files=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/files" --jq '.[].filename') ;;
-            merge_group) files=$(gh api --paginate "repos/$REPO/compare/$BASE...$HEAD" --jq '.files[].filename') ;;
+            merge_group)
+              resp=$(gh api "repos/$REPO/compare/$BASE...$HEAD?per_page=1")
+              # The compare API lists at most 300 files, on its first page only: a list that long may be cut short.
+              if [ "$(jq '(.files // []) | length' <<< "$resp")" -ge 300 ]; then echo 'site=true' >> "$GITHUB_OUTPUT"; exit 0; fi
+              files=$(jq -r '(.files // [])[].filename' <<< "$resp") ;;
             *) echo 'site=true' >> "$GITHUB_OUTPUT"; exit 0 ;;
           esac
           site=true

@@ -2,7 +2,7 @@ name: Pin auto-merge
 
 # Reusable: on a Dependabot pull request that changes only the pins of LandinHaus/workflows, by a minor or patch
 # update, and whose every commit Dependabot made, turn on auto-merge (squash); the ruleset then merges it once the
-# required `check` is green (with the merge queue, it enters the queue then). Any other pull request stays for the owner, and a run that finds a major update or a
+# required `check` is green (it joins the merge queue then). Any other pull request stays for the owner, and a run that finds a major update or a
 # commit by someone else turns auto-merge off, also when the owner turned it on: the owner turns it on again after the
 # last push. Auto-merge is bound to the head commit the run checked. The caller runs it on `pull_request` and grants
 # `contents: write` and `pull-requests: write` to this job only.
