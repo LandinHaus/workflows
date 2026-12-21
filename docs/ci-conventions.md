@@ -486,7 +486,7 @@ The environment `settings` deploys from `main` only, so the write key never reac
 
 Private repositories are not named in `settings/github.yml`: the plan finds each one and sets only its fork pull request policy (section Settings as code). The owner sets the other `defaults` of that file by hand, without rulesets. On GitHub Free a private repository has no rulesets, so CI reports and cannot block a merge, and CodeQL, dependency review and secret scanning do not run. A private repository differs from the templates in two places:
 
-- `ci.yml` calls `gates.yml` with `dependency-review: false` and has no `codeql` job: without GitHub Code Security, dependency review fails its job and the CodeQL upload fails, so `check` would stay red.
+- `ci.yml` calls `gates.yml` with `dependency-review: false`, has no `codeql` job and does not list it in `needs` of `failure-issue`: without GitHub Code Security, dependency review fails its job and the CodeQL upload fails, so `check` would stay red.
 - No `pin-auto-merge.yml`: without a ruleset there is no required check for auto-merge to wait for.
 
 Each private repository writes this deviation down with its substitute gates:

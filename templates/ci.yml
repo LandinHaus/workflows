@@ -3,7 +3,7 @@ name: CI
 # Copy to .github/workflows/ci.yml, set <release-sha> # <version> to the latest release, set the CodeQL languages
 # the repository has, add the product jobs to `needs` of `check` and name area jobs that may skip in
 # `allowed-skips` (docs/ci-conventions.md). A private repository passes `dependency-review: false` to `gates` and drops
-# the `codeql` job (docs/ci-conventions.md, Private repositories).
+# the `codeql` job and its name in `needs` of `failure-issue` (docs/ci-conventions.md, Private repositories).
 on:
   push:
     branches: [main]
