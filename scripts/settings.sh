@@ -194,11 +194,22 @@ scope_of() {
     include: (.conditions.ref_name.include // [] | map(if . == $db then "~DEFAULT_BRANCH" else . end) | sort),
     exclude: (.conditions.ref_name.exclude // [] | sort)}'
 }
+# bypass_count <repo> <ruleset id>: how many bypass actors the ruleset has, or "unreadable". GraphQL counts them for a
+# token that only reads, though it shows none of them.
+bypass_count() {
+  local out
+  # shellcheck disable=SC2016 # GraphQL variables, not the shell's
+  out=$(api graphql --jq '.data.repository.ruleset.bypassActors.totalCount' -F id="$2" -f o="${1%%/*}" -f n="${1#*/}" \
+    -f query='query($o: String!, $n: String!, $id: Int!) { repository(owner: $o, name: $n) { ruleset(databaseId: $id) { bypassActors { totalCount } } } }' 2>/dev/null) &&
+    [[ $out =~ ^[0-9]+$ ]] || out=unreadable
+  printf '%s' "$out"
+}
 # ruleset <repo> <name> <ruleset want> <required checks JSON>: the repository's ruleset of that name is active, covers
 # the file's refs with the file's bypass actors (none by default), and holds desired_rules. GitHub leaves bypass_actors
-# out for a token without write access (the plan App): then they are a note, never a change, and apply writes nothing.
+# out for a token without write access (the plan App): then their number is compared, a note says so where the file
+# names some, and apply writes nothing.
 ruleset() {
-  local r=$1 name=$2 w=$3 req=$4 id cur want got db scope wscope body resp hidden=""
+  local r=$1 name=$2 w=$3 req=$4 id cur want got db scope wscope body resp count hidden=""
   # shellcheck disable=SC2015 # either read failing is the same error
   db=$(api "repos/$r" --jq .default_branch 2>/dev/null) &&
     id=$(api "repos/$r/rulesets?includes_parents=false&per_page=100" --jq ".[] | select(.source_type == \"Repository\" and .name == $(jq -Rn --arg n "$name" '$n')) | .id" 2>/dev/null) ||
@@ -211,8 +222,11 @@ ruleset() {
   scope=$(scope_of "$db" <<<"$cur")
   wscope=$(jq -c '{enforcement: "active", target, bypass_actors: (.bypass_actors // []), conditions: {ref_name: {include, exclude: []}}}' <<<"$w" | scope_of "$db")
   if [ -n "$id" ] && ! jq -e 'has("bypass_actors")' <<<"$cur" >/dev/null; then
-    hidden=1; note "ruleset '$name': bypass actors not readable with this token"
-    scope=$(jq -cS 'del(.bypass_actors)' <<<"$scope"); wscope=$(jq -cS 'del(.bypass_actors)' <<<"$wscope")
+    hidden=1; count=$(bypass_count "$r" "$id")
+    [ "$count" != unreadable ] || { err "$r: ruleset '$name': cannot count its bypass actors"; return 0; }
+    scope=$(jq -cS --argjson c "$count" '.bypass_actors = $c' <<<"$scope"); wscope=$(jq -cS '.bypass_actors |= length' <<<"$wscope")
+    # shortcut: the count misses one actor swapped for another; the next apply, or a plan with the owner's login, sees it
+    [ "$(jq .bypass_actors <<<"$wscope")" = 0 ] || note "ruleset '$name': bypass actors compared by number only, this token cannot read who they are"
   fi
   if [ "$scope" = "$wscope" ] && rules_match "$want" "$got"; then say "  ok     ruleset '$name'"; return 0; fi
   CHANGES=$((CHANGES + 1))
@@ -530,12 +544,13 @@ self_test() {
   SCOPE="" MODE=apply; rc=0; org_gate o/r >/dev/null || rc=$?; [ "$rc" = 2 ]; [ "$ERRORS" = 2 ]
   api() { return 1; }
   MODE=plan; rc=0; org_gate o/r >/dev/null || rc=$?; [ "$rc" = 2 ]; [ "$ERRORS" = 3 ]
-  # a ruleset read without bypass_actors (a token without write access): a note, not a change; apply writes nothing
+  # a ruleset read without bypass_actors (a token without write access): their number is compared; apply writes nothing
   local wrote rlist='[{"id":1,"name":"t","source_type":"Repository"}]'; wrote=$(mktemp); local rs='{"target":"branch","include":["refs/heads/stable"],"bypass_actors":[{"actor_id":5,"actor_type":"Integration","bypass_mode":"always"}],"rules":[{"type":"update"}]}'
-  local live='{"id":1,"enforcement":"active","target":"branch","conditions":{"ref_name":{"include":["refs/heads/stable"],"exclude":[]}},"rules":[{"type":"update"}]}'
+  local actors=1 live='{"id":1,"enforcement":"active","target":"branch","conditions":{"ref_name":{"include":["refs/heads/stable"],"exclude":[]}},"rules":[{"type":"update"}]}'
   # shellcheck disable=SC2329 # called by ruleset
   api() {
     case $1 in
+      graphql) echo "{\"data\":{\"repository\":{\"ruleset\":{\"bypassActors\":{\"totalCount\":$actors}}}}}" ;;
       repos/o/r) echo '{"default_branch":"main"}' ;;
       repos/o/r/rulesets/1) echo "$live" ;;
       repos/o/r/rulesets*) echo "$rlist" ;;
@@ -544,8 +559,15 @@ self_test() {
   # shellcheck disable=SC2329 # called by ruleset
   api_body() { printf '%s' "$3" > "$wrote"; echo '{"id":1}'; }
   MODE=plan CHANGES=0 ERRORS=0
-  [ "$(ruleset o/r t "$rs" '[]')" = "$(printf '%s\n' "  note   ruleset 't': bypass actors not readable with this token" "  ok     ruleset 't'")" ]
+  [ "$(ruleset o/r t "$rs" '[]')" = "$(printf '%s\n' "  note   ruleset 't': bypass actors compared by number only, this token cannot read who they are" "  ok     ruleset 't'")" ]
   ruleset o/r t "$rs" '[]' >/dev/null; [ "$CHANGES" = 0 ]
+  # an actor added by hand is a change, also where the file names none; a number it cannot read is an error
+  local none; none=$(jq -c 'del(.bypass_actors)' <<<"$rs")
+  actors=2; ruleset o/r t "$rs" '[]' >/dev/null; [ "$CHANGES" = 1 ]
+  actors=1; ruleset o/r t "$none" '[]' >/dev/null; [ "$CHANGES" = 2 ]
+  actors=0; [ "$(ruleset o/r t "$none" '[]')" = "  ok     ruleset 't'" ]
+  actors=null; ruleset o/r t "$none" '[]' >/dev/null; [ "$CHANGES" = 2 ]; [ "$ERRORS" = 1 ]
+  actors=1 CHANGES=0 ERRORS=0
   live=$(jq -c '.rules = [{"type":"deletion"}]' <<<"$live")
   MODE=apply; ruleset o/r t "$rs" '[]' >/dev/null; [ "$CHANGES" = 1 ]; [ "$ERRORS" = 1 ]; [ ! -s "$wrote" ]
   # readable and the same: ok; readable without the file's bypass actor: a change, and apply writes the file's actors
