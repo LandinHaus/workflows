@@ -170,17 +170,16 @@ jobs:
             fi
           }
           # The tarballs come from the job that ran the repository's code, so a build dependency may have written them. npm
-          # takes any publishConfig key as a setting, such as a proxy that would read the OIDC token, so only these pass: npm's
-          # own for a publish and those pnpm pack leaves in.
+          # takes every publishConfig key as a setting of the publish, so only these pass: npm's own for a publish and those pnpm
+          # pack leaves in. npm view takes a name as an address too, so only a plain package name reaches it.
           settings='(.publishConfig // {} | keys) - ["access", "directory", "executableFiles", "linkDirectory", "provenance", "registry", "tag"] == []
             and (.publishConfig.registry // "https://registry.npmjs.org" | rtrimstr("/")) == "https://registry.npmjs.org"'
           valid='^(@[A-Za-z0-9~][A-Za-z0-9._~-]*/)?[A-Za-z0-9~][A-Za-z0-9._~-]*@[0-9][0-9A-Za-z.+-]*$'
           pacote=$(npm root -g)/npm/node_modules/pacote
           failed=0
           for tarball in "$PACKAGES"/*/*.tgz; do
-            # The call npm publish makes: tar reads a crafted tarball differently from npm, so it could check another manifest.
-            # npm also reads the file that .git/HEAD of a tarball names, such as this job's environment, and publishes its
-            # content as gitHead. npm pack and pnpm pack never pack a .git.
+            # npm's own reader, with the call npm publish makes: tar could find another manifest. npm also reads git data from a
+            # .git in the tarball, which no package needs (pnpm 10 packs one when "files" matches it).
             manifest=$(node -e '
               const [path, tarball, dir] = process.argv.slice(1)
               const pacote = require(path)

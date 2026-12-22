@@ -160,13 +160,13 @@ if publish; then fail 'not on npm yet: the step passed'; fi
 expect 'not on npm yet' "$(cat "$work/calls")" "npm publish 002/p.tgz $flags"
 grep -q '^::error::@demo/new is not on npm yet.*re-runs this job.*trusted publisher' "$work/out" || fail 'not on npm yet: no error with the steps'
 
-# An answer of npm other than E404, no tarball, and a name that is none each fail and publish nothing.
+# An answer of npm other than E404, no tarball, and a name that is no plain package name each fail and publish nothing.
 tarballs broken@1.0.0 @demo/a@1.2.0
 if publish; then fail 'npm answers E500: the step passed'; fi
 expect 'npm answers E500' "$(cat "$work/calls")" ''
 tarballs
 if publish; then fail 'no tarball: the step passed'; fi
-for name in --json $'a\n::error::b' '@demo/a b'; do
+for name in --json github:demo/a demo/a git+https://x.invalid/a.git $'a\n::error::b' '@demo/a b'; do
   tarballs "$name@1.0.0"
   echo "$name" > "$work/registry"
   if publish; then fail "name $name: the step passed"; fi
@@ -195,7 +195,7 @@ for second in other/package.json package/c:package.json; do
   grep -q '::error::publishConfig of @demo/a@1.2.0' "$work/out" || fail "second manifest $second: no error"
   expect "second manifest $second" "$(cat "$work/calls")" ''
 done
-# npm would publish the content of the file .git/HEAD names as gitHead.
+# npm reads git data from a .git in the tarball.
 rm "$work/package/c:package.json"
 mkdir "$work/package/.git"
 echo "ref: $work/registry" > "$work/package/.git/HEAD"
