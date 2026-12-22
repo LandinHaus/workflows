@@ -2,13 +2,14 @@ name: Release
 
 # Copy to .github/workflows/release.yml INSTEAD of templates/release.yml, with release-please-config.json and
 # .release-please-manifest.json. After release-please creates a release, `publish` publishes the npm packages of its tag
-# with provenance (trusted publishing, no npm token). The trusted publisher of each package on npmjs.com names this
-# file, release.yml, with the environment left empty and `npm publish` allowed. A package that is not on npm yet is
-# skipped with a warning until the owner publishes its first version by hand (docs/ci-conventions.md, section
-# Publishing to npm).
+# with provenance (trusted publishing, no npm token): its first job builds and packs without the right to publish, its
+# second one publishes those tarballs. The trusted publisher of each package on npmjs.com names this file, release.yml,
+# with the environment left empty and `npm publish` allowed. A package that is not on npm yet turns `publish` red, after
+# every other package is published, until the owner publishes its first version by hand (docs/ci-conventions.md, section
+# Publishing to npm); a package that is not for npm, such as a workspace root, has `"private": true`.
 # The repository releases as one root package with every workspace package at its version
-# (templates/release-please-config.json), and `pnpm publish -r` publishes every version that is not on npm yet. Keep
-# the call in this workflow: the provenance names the commit of the run that publishes.
+# (templates/release-please-config.json), and `publish` publishes every version that is not on npm yet. Keep the call in
+# this workflow: the provenance names the commit of the run that publishes.
 on:
   push:
     branches: [main]

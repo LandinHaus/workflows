@@ -168,8 +168,9 @@ jobs:
   # passes; any other title, and a group branch without a pull request number, fail.
   # release-pr: the check of release-pr.yml on release pull requests built in a scratch repository: versions and
   # changelogs alone are light, every other change runs full CI, and a version that does not increase fails.
-  # publish-npm: the publish step of publish-npm.yml with stubs of npm and pnpm: a package that is not on npm yet is
-  # skipped, every other one publishes, and an npm error other than E404 fails.
+  # publish-npm: only the job publish of publish-npm.yml holds id-token, and it runs no code of the repository. The packing
+  # with a real npm and pnpm, the publish step with a stub of npm: a package that is not on npm yet fails the step after
+  # every other one is published, and so does a failing package list or npm error.
   # settings: the merges and comparisons of scripts/settings.sh on settings/github.yml, offline (yq of the runner).
   # templates: the pins and the actionlint of the templates, the last steps.
   self-tests:
@@ -211,7 +212,7 @@ jobs:
         name: failure-issue.yml counts a cancelled job as a failed run
         run: bash test/failure-issue/run.sh
       - if: ${{ !cancelled() }}
-        name: publish-npm.yml skips packages that are not on npm yet
+        name: publish-npm.yml packs without id-token and fails when a package is not published
         run: bash test/publish-npm/run.sh
       - if: ${{ !cancelled() }}
         name: settings.sh reads settings/github.yml and compares rulesets and allowlists

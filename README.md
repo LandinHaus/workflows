@@ -13,7 +13,7 @@ Shared GitHub Actions workflows that give a repository its pull-request gates, C
 | `release-pr.yml` | tells the caller whether a release pull request changes only versions and changelogs, so its heavy jobs can skip ([Release pull requests](docs/ci-conventions.md#release-pull-requests)) | `contents: read` |
 | `failure-issue.yml` | keeps one open issue while a workflow's scheduled or release runs fail, and closes it when a later one passes ([Scheduled run failures](docs/ci-conventions.md#scheduled-run-failures)) | `issues: write` |
 | `pin-auto-merge.yml` | turns on auto-merge for Dependabot pull requests that change only the pins of this repository by a minor or patch update, with every commit by Dependabot | `contents: write`, `pull-requests: write` |
-| `publish-npm.yml` | publishes the npm packages of a release tag with provenance through npm trusted publishing, with no npm token | `contents: read`, `id-token: write` |
+| `publish-npm.yml` | packs the npm packages of a release tag in one job and publishes them in a second one with provenance through npm trusted publishing, with no npm token; only the second job can publish | `contents: read`, `id-token: write` |
 | `actions/finish-release` | composite action after release-please: names the GitHub Release `<repository> v<version>` and rewrites its notes as one flat list | `contents: write` |
 | `tsconfig-standard` | the package `@landinhaus/workflows`: fails when a tracked tsconfig, or one a project reference names, is not strict or misses `noUncheckedIndexedAccess`, `noImplicitOverride` or `noFallthroughCasesInSwitch` | none, a dev dependency |
 | `pages.yml` | builds the site on pull requests; after each Release run and on a manual run, deploys the newest release at the root and `main` under `/next/` to GitHub Pages | `contents: read`, `pages: write`, `id-token: write` |
@@ -24,7 +24,7 @@ Shared GitHub Actions workflows that give a repository its pull-request gates, C
 2. Replace `<release-sha> # <version>` with the commit of the latest release: `gh api repos/LandinHaus/workflows/commits/vX.Y.Z --jq .sha`.
 3. Follow the checklist in [docs/ci-conventions.md](docs/ci-conventions.md): the release App, the Pages source, and the repository's entry in `settings/github.yml`, whose merge applies its settings, allowlist and rulesets.
 
-A repository that publishes to npm copies `release-npm.yml` as its `release.yml` instead of `release.yml`. A package that is not on npm yet is skipped until the owner publishes its first version by hand and sets its trusted publisher ([Publishing to npm](docs/ci-conventions.md#publishing-to-npm)).
+A repository that publishes to npm copies `release-npm.yml` as its `release.yml` instead of `release.yml`. A package that is not on npm yet turns the publish job red, after every other package is published, until the owner publishes its first version by hand and sets its trusted publisher ([Publishing to npm](docs/ci-conventions.md#publishing-to-npm)).
 
 A repository with a Pages site copies `pages.yml` and needs the Pages source "GitHub Actions" ([Publishing to Pages](docs/ci-conventions.md#publishing-to-pages)).
 
@@ -38,7 +38,7 @@ Releases follow semantic versioning and are immutable. A removed or renamed inpu
 
 ## Dev container
 
-This repository ships a dev container under `.devcontainer/` with pinned versions of Node.js 24, `actionlint`, `zizmor`, `shellcheck`, `jq`, `git` and `python3`. Podman runs it. Start it with the [devcontainer CLI](https://github.com/devcontainers/cli):
+This repository ships a dev container under `.devcontainer/` with pinned versions of Node.js 24, `actionlint`, `zizmor`, `shellcheck`, `jq`, `yq`, `git` and `python3`. Podman runs it. Start it with the [devcontainer CLI](https://github.com/devcontainers/cli):
 
 ```sh
 devcontainer up --workspace-folder . --docker-path podman --docker-compose-path podman-compose
