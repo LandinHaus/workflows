@@ -386,7 +386,7 @@ jobs:
           done
           failed=0
           if [ -n "$missing" ]; then
-            echo "::error title=Pull request body::The body lacks the headings ${missing#, }. Add each as its own line, with its section from the pull request template, and save: the check reruns on the edit."
+            echo "::error title=Pull request body::The body lacks the headings ${missing#, }. Add each as its own line, with its section from the pull request template, and save, then use \"Re-run failed jobs\": the check reads the live body."
             failed=1
           fi
           if [[ $BRANCH =~ ^[a-z]+/([0-9]+)- ]]; then
@@ -398,7 +398,7 @@ jobs:
                   closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } } } } }' \
               --jq '.data.repository.pullRequest.closingIssuesReferences.nodes[] | "\(.repository.nameWithOwner)#\(.number)"')
             if ! grep -Fxq "$REPO#$issue" <<< "$closes"; then
-              echo "::error title=Linked issue::The branch $BRANCH names issue #$issue, but this pull request does not close it. Add the line 'Closes #$issue' under ## Linked issue and save, or rename the branch if it names the wrong issue."
+              echo "::error title=Linked issue::The branch $BRANCH names issue #$issue, but this pull request does not close it. Add the line 'Closes #$issue' under ## Linked issue and save, then use \"Re-run failed jobs\", or rename the branch if it names the wrong issue."
               failed=1
             fi
           fi
