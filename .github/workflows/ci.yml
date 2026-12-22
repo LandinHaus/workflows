@@ -208,6 +208,9 @@ jobs:
         name: release-pr.yml is light only for versions and changelogs
         run: bash test/release-pr/run.sh
       - if: ${{ !cancelled() }}
+        name: failure-issue.yml counts a cancelled job as a failed run
+        run: bash test/failure-issue/run.sh
+      - if: ${{ !cancelled() }}
         name: publish-npm.yml skips packages that are not on npm yet
         run: bash test/publish-npm/run.sh
       - if: ${{ !cancelled() }}
