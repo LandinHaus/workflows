@@ -39,7 +39,7 @@ done
 # step <step> <use-pnpm> [<bin>]: runs the step in $work/repo as GitHub does, with the programs of <bin> first; its output
 # goes to $work/out.
 step() {
-  (cd "$work/repo" && PATH="${3:+$3:}$work/tools/node_modules/.bin:$PATH" WORK="$work" RUNNER_TEMP="$work" USE_PNPM="$2" TAG=pkg/v1.2.3 \
+  (cd "$work/repo" && PATH="${3:+$3:}$work/tools/node_modules/.bin:$PATH" WORK="$work" RUNNER_TEMP="$work" USE_PNPM="$2" \
     DIRS="$work/dirs" PACKAGES="$work/packages" GITHUB_OUTPUT="$work/output" bash -e "$work/$1.sh") > "$work/out" 2>&1
 }
 pack() { rm -rf "$work/packages" "$work/output"; step Pack "$@"; }
@@ -56,14 +56,17 @@ mkdir "$work/failing" "$work/stub"
 printf '#!/bin/sh\necho "pnpm failed" >&2\nexit 1\n' > "$work/failing/pnpm"
 chmod +x "$work/failing/pnpm"
 
-# pnpm workspace: a depends on b, so b is packed first; the root comes last; a private package and one without a name stay
-# out, and so does a folder outside the workspace. No lifecycle script runs.
+# pnpm workspace: a depends on b, so b is packed first; c and d depend on each other, which stops nothing; the root comes
+# last; a private package and one without a name stay out, and so does a folder outside the workspace. No lifecycle script
+# runs.
 scripts='"scripts": { "prepack": "touch ran", "prepare": "touch ran", "postinstall": "touch ran" }'
 repo
 package . '{ "name": "@demo/root", "version": "1.2.3" }'
 package packages/a "{ \"name\": \"@demo/a\", \"version\": \"1.2.3\", $scripts,
   \"dependencies\": { \"@demo/b\": \"workspace:^\", \"ms\": \"catalog:\" } }"
 package packages/b '{ "name": "@demo/b", "version": "1.2.3" }'
+package packages/c '{ "name": "@demo/c", "version": "1.2.3", "dependencies": { "@demo/d": "workspace:*" } }'
+package packages/d '{ "name": "@demo/d", "version": "1.2.3", "devDependencies": { "@demo/c": "workspace:*" } }'
 package packages/private '{ "name": "@demo/private", "version": "1.2.3", "private": true }'
 package packages/nameless '{}'
 package examples/x '{ "name": "@demo/example", "version": "1.2.3" }'
@@ -71,10 +74,12 @@ printf 'packages:\n  - packages/*\ncatalog:\n  ms: ^2.1.3\n' > "$work/repo/pnpm-
 (cd "$work/repo" && PATH="$work/tools/node_modules/.bin:$PATH" pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile) > "$work/out" 2>&1
 step Install true || fail 'pnpm workspace: Install failed'
 pack true || fail 'pnpm workspace: Pack failed'
-expect 'pnpm workspace: packages' "$(packed)" '@demo/b @demo/a @demo/root'
-expect 'pnpm workspace: written out versions' "$(manifest 002 | jq -cS .dependencies)" '{"@demo/b":"^1.2.3","ms":"^2.1.3"}'
+expect 'pnpm workspace: packages' "$(packed | tr ' ' '\n' | sort | paste -sd ' ' -)" '@demo/a @demo/b @demo/c @demo/d @demo/root'
+expect 'pnpm workspace: order' "$(packed | tr ' ' '\n' | grep -v '/[cd]$' | paste -sd ' ' -)" '@demo/b @demo/a @demo/root'
+expect 'pnpm workspace: written out versions' "$(tar -xzOf "$work"/packages/*/demo-a-1.2.3.tgz package/package.json | jq -cS .dependencies)" \
+  '{"@demo/b":"^1.2.3","ms":"^2.1.3"}'
 expect 'pnpm workspace: lifecycle scripts' "$(find "$work/repo" -name ran)" ''
-expect 'artifact name' "$(cat "$work/output")" 'artifact=npm-packages-pkg-v1.2.3'
+grep -qE '^artifact=npm-packages-[A-Za-z0-9]{8}$' "$work/output" || fail 'pnpm workspace: no artifact name'
 
 # A package list that fails ends the step red, with nothing to upload.
 if pack true "$work/failing"; then fail 'pnpm fails: the step passed'; fi
@@ -123,12 +128,17 @@ tarballs() { # tarballs <name@version>...: packs one per spec, as the job pack d
   for spec in "$@"; do
     n=$((n + 1))
     mkdir -p "$work/packages/00$n" "$work/package"
-    jq -n --arg name "${spec%@*}" --arg version "${spec##*@}" '{$name, $version}' > "$work/package/package.json"
+    jq -n --arg name "${spec%@*}" --arg version "${spec##*@}" --argjson publishConfig "${config:-null}" '{$name, $version, $publishConfig}' > "$work/package/package.json"
     tar -czf "$work/packages/00$n/p.tgz" -C "$work" package
   done
 }
 publish() { : > "$work/calls"; step 'Publish with provenance' '' "$work/stub"; }
 flags='--provenance --access public --ignore-scripts'
+
+# The tarball npm packed above.
+echo @demo/single > "$work/registry"
+publish || fail 'packed by npm: the step failed'
+expect 'packed by npm' "$(cat "$work/calls")" "npm publish 001/demo-single-1.2.3.tgz $flags"
 
 # Only what is missing on npm is published, in order.
 tarballs @demo/b@1.1.0 @demo/a@1.1.0 plain@1.1.0
@@ -144,7 +154,7 @@ expect 'every version on npm' "$(cat "$work/calls")" ''
 tarballs @demo/new@1.1.0 @demo/a@1.2.0
 if publish; then fail 'not on npm yet: the step passed'; fi
 expect 'not on npm yet' "$(cat "$work/calls")" "npm publish 002/p.tgz $flags"
-grep -q '^::error::@demo/new is not on npm yet.*trusted publisher.*re-runs this job' "$work/out" || fail 'not on npm yet: no error with the steps'
+grep -q '^::error::@demo/new is not on npm yet.*re-runs this job.*trusted publisher' "$work/out" || fail 'not on npm yet: no error with the steps'
 
 # An answer of npm other than E404, no tarball, and a name that is none each fail and publish nothing.
 tarballs broken@1.0.0 @demo/a@1.2.0
@@ -157,6 +167,25 @@ for name in --registry=x $'a\n::error::b' '@demo/a b'; do
   if publish; then fail "name $name: the step passed"; fi
   grep -q 'no valid package name' "$work/out" || fail "name $name: no error"
   expect "name $name" "$(cat "$work/calls")" ''
+done
+
+# A tarball a build dependency wrote: a publishConfig npm would take a setting from, or a second manifest, fails and
+# publishes nothing. The publishConfig of a normal package passes.
+for config in '{"proxy":"http://x"}' '{"@demo:registry":"http://x"}' '{"registry":"http://x"}' '["access"]' '"x"'; do
+  tarballs @demo/a@1.2.0
+  if publish; then fail "publishConfig $config: the step passed"; fi
+  expect "publishConfig $config" "$(cat "$work/calls")" ''
+done
+config='{"access":"public","provenance":true,"registry":"https://registry.npmjs.org/","linkDirectory":true}'
+tarballs @demo/a@1.2.0
+publish || fail 'normal publishConfig: the step failed'
+expect 'normal publishConfig' "$(cat "$work/calls")" "npm publish 001/p.tgz $flags"
+mkdir "$work/other"
+cp "$work/package/package.json" "$work/other/"
+for second in other/package.json package/./package.json; do
+  tar -czf "$work/packages/001/p.tgz" -C "$work" package/package.json "$second"
+  if publish; then fail "second manifest $second: the step passed"; fi
+  expect "second manifest $second" "$(cat "$work/calls")" ''
 done
 
 [ "$failed" -eq 0 ] && echo "publish-npm: all cases passed"

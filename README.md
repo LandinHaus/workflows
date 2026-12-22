@@ -24,7 +24,7 @@ Shared GitHub Actions workflows that give a repository its pull-request gates, C
 2. Replace `<release-sha> # <version>` with the commit of the latest release: `gh api repos/LandinHaus/workflows/commits/vX.Y.Z --jq .sha`.
 3. Follow the checklist in [docs/ci-conventions.md](docs/ci-conventions.md): the release App, the Pages source, and the repository's entry in `settings/github.yml`, whose merge applies its settings, allowlist and rulesets.
 
-A repository that publishes to npm copies `release-npm.yml` as its `release.yml` instead of `release.yml`. A package that is not on npm yet turns the publish job red, after every other package is published, until the owner publishes its first version by hand and sets its trusted publisher ([Publishing to npm](docs/ci-conventions.md#publishing-to-npm)).
+A repository that publishes to npm copies `release-npm.yml` as its `release.yml` instead of `release.yml`. A package that is not on npm yet turns the publish job red, after every other package is published, until the owner publishes its first version by hand; the next release needs its trusted publisher ([Publishing to npm](docs/ci-conventions.md#publishing-to-npm)).
 
 A repository with a Pages site copies `pages.yml` and needs the Pages source "GitHub Actions" ([Publishing to Pages](docs/ci-conventions.md#publishing-to-pages)).
 

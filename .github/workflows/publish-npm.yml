@@ -84,18 +84,17 @@ jobs:
         name: Pack
         env:
           USE_PNPM: ${{ hashFiles('pnpm-lock.yaml') != '' }}
-          TAG: ${{ inputs.tag }}
           DIRS: ${{ runner.temp }}/package-dirs
           PACKAGES: ${{ runner.temp }}/packages
         run: |
           set -euo pipefail
           # One folder per line, a dependency before its dependents. Without pnpm-workspace.yaml, pnpm -r would also take
           # every nested package.json, such as an example's. Without verify-deps-before-run=false, exec may install again,
-          # with lifecycle scripts.
+          # with lifecycle scripts; without ignore-workspace-cycles, pnpm 12 stops at packages that depend on each other.
           : > "$DIRS"
           if [ "$USE_PNPM" = true ] && [ -f pnpm-workspace.yaml ]; then
             # shellcheck disable=SC2016 # the shell pnpm starts in each package expands it
-            pnpm -r --config.verify-deps-before-run=false --workspace-concurrency=1 exec sh -c 'pwd >> "$DIRS"'
+            pnpm -r --config.verify-deps-before-run=false --config.ignore-workspace-cycles=true --workspace-concurrency=1 exec sh -c 'pwd >> "$DIRS"'
           fi
           grep -qxF "$PWD" "$DIRS" || echo "$PWD" >> "$DIRS"
           count=0
@@ -117,15 +116,14 @@ jobs:
             echo '::error::No package to publish: every package.json is private or has no name or version.'
             exit 1
           fi
-          # An artifact name takes no slash; the tag keeps two calls in one run apart.
-          echo "artifact=npm-packages-${TAG//[^A-Za-z0-9._-]/-}" >> "$GITHUB_OUTPUT"
+          # A name of its own keeps two calls, or a re-run of all jobs, in one run apart.
+          echo "artifact=$(mktemp -u npm-packages-XXXXXXXX)" >> "$GITHUB_OUTPUT"
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.pack.outputs.artifact }}
           path: ${{ runner.temp }}/packages
           if-no-files-found: error
-          overwrite: true
 
   # Holds the OIDC token, so it checks out nothing and runs no code of the repository.
   publish:
@@ -142,6 +140,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.pack.outputs.artifact-id }}
           path: ${{ runner.temp }}/packages
+          merge-multiple: true # an artifact never names a folder
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
@@ -170,17 +169,29 @@ jobs:
               return 1
             fi
           }
-          # The tarballs come from the job that ran the repository's code: their names reach npm and the log only in this form.
+          # The tarballs come from the job that ran the repository's code, so a build dependency may have written them. npm
+          # takes any publishConfig key as a setting, such as a proxy that would read the OIDC token, so only these pass: npm's
+          # own for a publish and those pnpm pack leaves in.
+          settings='(.publishConfig // {} | keys) - ["access", "directory", "executableFiles", "linkDirectory", "provenance", "registry", "tag"] == []
+            and (.publishConfig.registry // "https://registry.npmjs.org" | rtrimstr("/")) == "https://registry.npmjs.org"'
           valid='^(@[A-Za-z0-9~][A-Za-z0-9._~-]*/)?[A-Za-z0-9~][A-Za-z0-9._~-]*@[0-9][0-9A-Za-z.+-]*$'
           failed=0
           for tarball in "$PACKAGES"/*/*.tgz; do
-            spec=$(tar -xzOf "$tarball" package/package.json | jq -r '.name + "@" + .version')
+            # npm strips the first folder of each entry and reads the last package.json, so there may be only one.
+            manifests=$(tar -tzf "$tarball" | grep -cE '^/*[^/]*/(\.\.?/|/)*package\.json$' || true)
+            if [ "$manifests" != 1 ]; then echo "::error::A tarball holds $manifests manifests, not one"; exit 1; fi
+            manifest=$(tar -xzOf "$tarball" package/package.json)
+            spec=$(jq -r '.name + "@" + .version' <<< "$manifest")
             if [[ ! $spec =~ $valid ]]; then echo "::error::A tarball holds no valid package name and version"; exit 1; fi
+            if ! jq -e "$settings" <<< "$manifest" > /dev/null; then
+              echo "::error::publishConfig of $spec may hold only access, directory, executableFiles, linkDirectory, provenance, tag and the registry https://registry.npmjs.org"
+              exit 1
+            fi
             name=${spec%@*}
             state=$(on_npm "$name")
             if [ "$state" = no ]; then
               # It has no trusted publisher yet, so publishing it would fail.
-              echo "::error::$name is not on npm yet, so $spec was not published. Its owner publishes this version by hand from the release tag, sets the package's trusted publisher on npmjs.com and re-runs this job; a package that is not for npm gets \"private\": true (docs/ci-conventions.md in LandinHaus/workflows, Publishing to npm)."
+              echo "::error::$name is not on npm yet, so $spec was not published. Its owner publishes this version by hand from the release tag, re-runs this job and sets the package's trusted publisher on npmjs.com before the next release; a package that is not for npm gets \"private\": true (docs/ci-conventions.md in LandinHaus/workflows, Publishing to npm)."
               failed=1
               continue
             fi
