@@ -1,0 +1,51 @@
+name: Proof
+# Temporary, never merged: how a run sees a replaced pending job and a timed-out job.
+on:
+  pull_request:
+permissions: {}
+jobs:
+  holder:
+    runs-on: ubuntu-latest
+    concurrency: { group: 'proof-${{ github.run_id }}', cancel-in-progress: false }
+    steps:
+      - run: sleep 90
+  wait-short:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sleep 5
+  wait-long:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sleep 40
+  replaced:
+    needs: wait-short
+    runs-on: ubuntu-latest
+    concurrency: { group: 'proof-${{ github.run_id }}', cancel-in-progress: false }
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+    steps:
+      - id: started
+        run: echo started=true >> "$GITHUB_OUTPUT"
+  replacer:
+    needs: wait-long
+    runs-on: ubuntu-latest
+    concurrency: { group: 'proof-${{ github.run_id }}', cancel-in-progress: false }
+    steps:
+      - run: 'true'
+  timed-out:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+    steps:
+      - id: started
+        run: echo started=true >> "$GITHUB_OUTPUT"
+      - run: sleep 120
+  report:
+    needs: [replaced, replacer, timed-out]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: echo "$NEEDS"
