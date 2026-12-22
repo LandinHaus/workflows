@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.18.0](https://github.com/LandinHaus/workflows/compare/v0.17.0...v0.18.0) (2026-12-22)
+
+
+### Features
+
+* **failure-issue:** a failed release run on main opens an issue ([#127](https://github.com/LandinHaus/workflows/issues/127)) ([c0790eb](https://github.com/LandinHaus/workflows/commit/c0790ebe02f163262ffe1fc97d5e188ec5cfbb71))
+
+
+### Bug fixes
+
+* **ci:** a push keeps a pending weekly run, and the body check names the rerun ([#129](https://github.com/LandinHaus/workflows/issues/129)) ([5997bc0](https://github.com/LandinHaus/workflows/commit/5997bc0915e01829637cd4ae3d5b5bfc7c164e13))
+* **failure-issue:** a rerun changes no issue ([#125](https://github.com/LandinHaus/workflows/issues/125)) ([a98a858](https://github.com/LandinHaus/workflows/commit/a98a8581f3096f533c4d6653551bc9fd76b207d8))
+* **failure-issue:** a timed-out job counts as a failed run ([#131](https://github.com/LandinHaus/workflows/issues/131)) ([e87c4d3](https://github.com/LandinHaus/workflows/commit/e87c4d38018a53c6a90277c5f683fbc8de1ef9eb))
+
 ## [0.17.0](https://github.com/LandinHaus/workflows/compare/v0.16.0...v0.17.0) (2026-12-21)
 
 
