@@ -35,9 +35,11 @@ jobs:
     needs: [release-please, finish]
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main'
-      && (contains(needs.*.result, 'failure') || needs.release-please.outputs.released == 'true') }}
+      && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      || needs.release-please.outputs.released == 'true') }}
     permissions: { issues: write }
     uses: LandinHaus/workflows/.github/workflows/failure-issue.yml@<release-sha> # <version>
     with:
       subject: Release run
-      failed: ${{ contains(needs.*.result, 'failure') }}
+      # A job past its timeout-minutes ends as cancelled.
+      failed: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
