@@ -4,7 +4,10 @@ name: Failure issue
 # the settings plan; with `subject: Release run`, while its release runs on main fail. The first failed run opens it,
 # every later failed run adds a comment with its link, and the next run that passes closes it. The caller runs it as its
 # last job, lists every job of the run in `needs`, grants `issues: write` and decides with `if` which runs report: a
-# scheduled workflow its scheduled runs, a release workflow its failed runs and the runs that release. A rerun
+# scheduled workflow its scheduled runs, a release workflow its failed runs and the runs that release. A job past its
+# timeout-minutes ends as cancelled, which a `failed` input may not count, so this job counts the run's cancelled and
+# timed-out jobs itself. It reads them without `actions: read`, which only a public repository allows; in a private one
+# `failed` alone counts. A rerun
 # (`run_attempt` above 1) changes no issue: it replays an older run, which would close the issue while a newer run fails
 # or reopen one a newer run closed; the next run decides.
 on:
@@ -40,6 +43,16 @@ jobs:
           set -euo pipefail
           title="$SUBJECT failed: $WORKFLOW"
           run=$(tr '[:upper:]' '[:lower:]' <<< "$SUBJECT")
+          if [ "$FAILED" != true ]; then
+            if ! stopped=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" --paginate \
+              --jq '.jobs[] | select(.conclusion == "cancelled" or .conclusion == "timed_out") | .name'); then
+              # A private repository refuses the read. After any other error, change no issue: a close could be wrong.
+              grep -q 'Resource not accessible by integration' <<< "$stopped" || exit 1
+              stopped=
+              echo "::warning::The jobs of this run cannot be read, so only the failed input counts."
+            fi
+            [ -z "$stopped" ] || FAILED=true
+          fi
           issue=$(gh issue list --state open --limit 100 --search "in:title \"$title\"" --json number,title \
             | jq -r --arg t "$title" '.[] | select(.title == $t) | .number' | head -n 1)
           if [ "$FAILED" != true ]; then
