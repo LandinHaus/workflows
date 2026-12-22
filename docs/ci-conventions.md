@@ -235,7 +235,7 @@ jobs:
 
 ## Scheduled run failures
 
-`failure-issue.yml` keeps one open issue, `Scheduled run failed: <workflow name>`, while a workflow's scheduled run fails: the first failed run opens it, each later failed run adds a comment with its link, and the next run that passes closes it. The caller runs it as its last job, on `schedule` only, lists every job of the run in `needs` and grants `issues: write`; `failed` is true when one of them failed. The job stays out of `needs` of `check`, which a scheduled run does not gate. A rerun of a run (attempt 2 and up) changes no issue: it replays an older run, which would close the issue while a newer scheduled run fails, or reopen one a newer run closed. The next scheduled run decides.
+`failure-issue.yml` keeps one open issue, `Scheduled run failed: <workflow name>`, while a workflow's scheduled run fails: the first failed run opens it, each later failed run adds a comment with its link, and the next run that passes closes it. A scheduled workflow's caller runs it as its last job, on `schedule` only, lists every job of the run in `needs` and grants `issues: write`; `failed` is true when one of them failed. The job stays out of `needs` of `check`, which a scheduled run does not gate. A rerun of a run (attempt 2 and up) changes no issue: it replays an older run, which would close the issue while a newer scheduled run fails, or reopen one a newer run closed. The next scheduled run decides.
 
 ```yaml
   failure-issue:
@@ -245,6 +245,23 @@ jobs:
     uses: LandinHaus/workflows/.github/workflows/failure-issue.yml@<release-sha> # <version>
     with:
       failed: ${{ contains(needs.*.result, 'failure') }}
+```
+
+A release workflow calls it with `subject: Release run`, which names the issue `Release run failed: <workflow name>`: a failed release on `main` is otherwise only a red run nobody watches. It reports a failed run on `main` and a run that releases, so a later push that releases nothing leaves the issue open. After a "Re-run failed jobs" that passes, the issue stays open until the next release or until someone closes it. `templates/release.yml` and `templates/release-npm.yml` end with this job; a repository with a release job of its own lists its jobs in `needs` and closes on the last one that publishes.
+
+```yaml
+  failure-issue:
+    needs: [release-please, finish]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main'
+      && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      || needs.release-please.outputs.released == 'true') }}
+    permissions: { issues: write }
+    uses: LandinHaus/workflows/.github/workflows/failure-issue.yml@<release-sha> # <version>
+    with:
+      subject: Release run
+      # A job past its timeout-minutes ends as cancelled.
+      failed: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
 ```
 
 ## Site gates
