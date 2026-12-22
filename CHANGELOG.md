@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.1](https://github.com/LandinHaus/workflows/compare/v0.18.0...v0.18.1) (2026-12-22)
+
+
+### Bug fixes
+
+* **settings:** the plan reports a ruleset bypass actor added by hand ([#134](https://github.com/LandinHaus/workflows/issues/134)) ([84165b6](https://github.com/LandinHaus/workflows/commit/84165b657fc4d9ab4309dd1f76d9601d24fe9dad))
+
 ## [0.18.0](https://github.com/LandinHaus/workflows/compare/v0.17.0...v0.18.0) (2026-12-22)
 
 
