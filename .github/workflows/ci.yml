@@ -20,6 +20,26 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  proof-timeout:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: sleep 120
+  proof-read:
+    needs: proof-timeout
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { issues: write }
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.proof-timeout.result }}
+        run: |
+          echo "needs.proof-timeout.result=$RESULT"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --paginate --jq '.jobs[] | select(.name | startswith("proof")) | "\(.name) conclusion=\(.conclusion)"'
+
   # The site gates and site-broken prove the gates of gates.yml and have caught nothing in a caller. A pull request runs
   # them only when it changes them; a merge group when the commits since its base do; every other event runs them.
   scope:
