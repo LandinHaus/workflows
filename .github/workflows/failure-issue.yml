@@ -1,11 +1,12 @@
 name: Failure issue
 
 # Reusable: one open issue per workflow while its scheduled run fails, as the drift job of settings.yml keeps one for
-# the settings plan. The first failed run opens it, every later failed run adds a comment with its link, and the next run
-# that passes closes it. The caller runs it as its last job, `if: ${{ !cancelled() && github.event_name == 'schedule' }}`,
-# lists every job of the run in `needs`, and grants `issues: write`. A rerun (`run_attempt` above 1) changes no issue: it
-# replays an older run, which would close the issue while a newer scheduled run fails or reopen one a newer run closed;
-# the next scheduled run decides.
+# the settings plan; with `subject: Release run`, while its release runs on main fail. The first failed run opens it,
+# every later failed run adds a comment with its link, and the next run that passes closes it. The caller runs it as its
+# last job, lists every job of the run in `needs`, grants `issues: write` and decides with `if` which runs report: a
+# scheduled workflow its scheduled runs, a release workflow its failed runs and the runs that release. A rerun
+# (`run_attempt` above 1) changes no issue: it replays an older run, which would close the issue while a newer run fails
+# or reopen one a newer run closed; the next run decides.
 on:
   workflow_call:
     inputs:
@@ -13,6 +14,10 @@ on:
         type: boolean
         required: true
         description: true when a job of the caller's run failed.
+      subject:
+        type: string
+        default: Scheduled run
+        description: what the issue's title and text call the run, for example Release run.
 
 permissions: {}
 
@@ -30,17 +35,19 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           WORKFLOW: ${{ github.workflow }}
           FAILED: ${{ inputs.failed }}
+          SUBJECT: ${{ inputs.subject }}
         run: |
           set -euo pipefail
-          title="Scheduled run failed: $WORKFLOW"
+          title="$SUBJECT failed: $WORKFLOW"
+          run=$(tr '[:upper:]' '[:lower:]' <<< "$SUBJECT")
           issue=$(gh issue list --state open --limit 100 --search "in:title \"$title\"" --json number,title \
             | jq -r --arg t "$title" '.[] | select(.title == $t) | .number' | head -n 1)
           if [ "$FAILED" != true ]; then
-            [ -z "$issue" ] || gh issue close "$issue" --comment "The scheduled run $RUN_URL passes."
+            [ -z "$issue" ] || gh issue close "$issue" --comment "The $run $RUN_URL passes."
             exit 0
           fi
           if [ -n "$issue" ]; then
-            gh issue comment "$issue" --body "The scheduled run $RUN_URL fails again."
+            gh issue comment "$issue" --body "The $run $RUN_URL fails again."
           else
-            gh issue create --title "$title" --body "The scheduled run $RUN_URL fails. This issue stays open while the scheduled run fails; the next one that passes closes it."
+            gh issue create --title "$title" --body "The $run $RUN_URL fails. This issue stays open while the $run fails; the next one that passes closes it."
           fi

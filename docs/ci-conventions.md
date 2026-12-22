@@ -247,6 +247,21 @@ jobs:
       failed: ${{ contains(needs.*.result, 'failure') }}
 ```
 
+A release workflow calls it with `subject: Release run`, which names the issue `Release run failed: <workflow name>`: a failed release on `main` is otherwise only a red run nobody watches. It reports a failed run on `main` and a run that releases, so a later push that releases nothing leaves the issue open. After a "Re-run failed jobs" that passes, the issue stays open until the next release or until someone closes it. `templates/release.yml` and `templates/release-npm.yml` end with this job; a repository with a release job of its own lists its jobs in `needs` and closes on the last one that publishes.
+
+```yaml
+  failure-issue:
+    needs: [release-please, finish]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main'
+      && (contains(needs.*.result, 'failure') || needs.release-please.outputs.released == 'true') }}
+    permissions: { issues: write }
+    uses: LandinHaus/workflows/.github/workflows/failure-issue.yml@<release-sha> # <version>
+    with:
+      subject: Release run
+      failed: ${{ contains(needs.*.result, 'failure') }}
+```
+
 ## Site gates
 
 `a11y`, `perf` and `links` are off by default. With any of them on, the job `site` of `gates.yml` runs `site-build-command`, serves `site-output` on `127.0.0.1` with Python's `http.server`, and runs each gate that is on against it, never against a deployed site. Each gate runs when an earlier one failed, and each lists its findings in the job summary with the page, the rule or budget and a link to its explanation.

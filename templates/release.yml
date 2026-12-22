@@ -30,3 +30,14 @@ jobs:
       - uses: LandinHaus/workflows/actions/finish-release@<release-sha> # <version>
         with:
           tag: ${{ needs.release-please.outputs.tag }}
+  # One open issue while a release run on main fails (failure-issue.yml); the next run that releases closes it.
+  failure-issue:
+    needs: [release-please, finish]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main'
+      && (contains(needs.*.result, 'failure') || needs.release-please.outputs.released == 'true') }}
+    permissions: { issues: write }
+    uses: LandinHaus/workflows/.github/workflows/failure-issue.yml@<release-sha> # <version>
+    with:
+      subject: Release run
+      failed: ${{ contains(needs.*.result, 'failure') }}
