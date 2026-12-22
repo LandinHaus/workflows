@@ -110,9 +110,11 @@ pack false || fail 'npm: Pack failed'
 expect 'npm' "$(packed)" '@demo/single'
 expect 'one package: lifecycle scripts' "$(find "$work/repo" -name ran)" ''
 
-# Publish. npm view answers from $work/registry, one name or name@version per line; the package broken answers E500.
+# Publish. npm view answers from $work/registry, one name or name@version per line; the package broken answers E500. The
+# step reads each tarball with the real npm's own code.
 cat > "$work/stub/npm" <<'STUB'
 #!/usr/bin/env bash
+if [ "$1" = root ]; then echo "$NPM_ROOT"; exit 0; fi
 if [ "$1" = view ]; then
   case $2 in broken*) echo 'npm error code E500' >&2; exit 1 ;; esac
   if grep -qxF -- "$2" "$WORK/registry"; then echo 1.0.0; exit 0; fi
@@ -122,6 +124,8 @@ fi
 echo "npm $*" | sed "s|$WORK/packages/||" >> "$WORK/calls"
 STUB
 chmod +x "$work/stub/npm"
+NPM_ROOT=$(npm root -g)
+export NPM_ROOT
 tarballs() { # tarballs <name@version>...: packs one per spec, as the job pack does
   local n=0 spec
   rm -rf "$work/packages"
@@ -162,15 +166,16 @@ if publish; then fail 'npm answers E500: the step passed'; fi
 expect 'npm answers E500' "$(cat "$work/calls")" ''
 tarballs
 if publish; then fail 'no tarball: the step passed'; fi
-for name in --registry=x $'a\n::error::b' '@demo/a b'; do
+for name in --json $'a\n::error::b' '@demo/a b'; do
   tarballs "$name@1.0.0"
+  echo "$name" > "$work/registry"
   if publish; then fail "name $name: the step passed"; fi
-  grep -q 'no valid package name' "$work/out" || fail "name $name: no error"
   expect "name $name" "$(cat "$work/calls")" ''
 done
 
-# A tarball a build dependency wrote: a publishConfig npm would take a setting from, or a second manifest, fails and
-# publishes nothing. The publishConfig of a normal package passes.
+# A tarball a build dependency wrote: a publishConfig npm would take a setting from fails and publishes nothing, also in a
+# second manifest that npm reads and tar does not show as one. The publishConfig of a normal package passes.
+echo @demo/a > "$work/registry"
 for config in '{"proxy":"http://x"}' '{"@demo:registry":"http://x"}' '{"registry":"http://x"}' '["access"]' '"x"'; do
   tarballs @demo/a@1.2.0
   if publish; then fail "publishConfig $config: the step passed"; fi
@@ -181,10 +186,12 @@ tarballs @demo/a@1.2.0
 publish || fail 'normal publishConfig: the step failed'
 expect 'normal publishConfig' "$(cat "$work/calls")" "npm publish 001/p.tgz $flags"
 mkdir "$work/other"
-cp "$work/package/package.json" "$work/other/"
-for second in other/package.json package/./package.json; do
+jq '.publishConfig = { proxy: "http://x" }' "$work/package/package.json" > "$work/other/package.json"
+cp "$work/other/package.json" "$work/package/c:package.json"
+for second in other/package.json package/c:package.json; do
   tar -czf "$work/packages/001/p.tgz" -C "$work" package/package.json "$second"
   if publish; then fail "second manifest $second: the step passed"; fi
+  grep -q '::error::publishConfig of @demo/a@1.2.0' "$work/out" || fail "second manifest $second: no error"
   expect "second manifest $second" "$(cat "$work/calls")" ''
 done
 

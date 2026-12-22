@@ -175,12 +175,12 @@ jobs:
           settings='(.publishConfig // {} | keys) - ["access", "directory", "executableFiles", "linkDirectory", "provenance", "registry", "tag"] == []
             and (.publishConfig.registry // "https://registry.npmjs.org" | rtrimstr("/")) == "https://registry.npmjs.org"'
           valid='^(@[A-Za-z0-9~][A-Za-z0-9._~-]*/)?[A-Za-z0-9~][A-Za-z0-9._~-]*@[0-9][0-9A-Za-z.+-]*$'
+          pacote=$(npm root -g)/npm/node_modules/pacote
           failed=0
           for tarball in "$PACKAGES"/*/*.tgz; do
-            # npm strips the first folder of each entry and reads the last package.json, so there may be only one.
-            manifests=$(tar -tzf "$tarball" | grep -cE '^/*[^/]*/(\.\.?/|/)*package\.json$' || true)
-            if [ "$manifests" != 1 ]; then echo "::error::A tarball holds $manifests manifests, not one"; exit 1; fi
-            manifest=$(tar -xzOf "$tarball" package/package.json)
+            # The call npm publish makes: tar reads a crafted tarball differently from npm, so it could check another manifest.
+            manifest=$(node -e 'require(process.argv[1]).manifest(process.argv[2], { fullMetadata: true, fullReadJson: true })
+              .then((manifest) => console.log(JSON.stringify(manifest)))' "$pacote" "$tarball")
             spec=$(jq -r '.name + "@" + .version' <<< "$manifest")
             if [[ ! $spec =~ $valid ]]; then echo "::error::A tarball holds no valid package name and version"; exit 1; fi
             if ! jq -e "$settings" <<< "$manifest" > /dev/null; then
