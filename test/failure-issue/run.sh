@@ -15,7 +15,8 @@ cat > "$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 case "$1 $2" in
   'api '*)
-    [ "$JOBS" != unreadable ] || { echo '{"message":"Resource not accessible by integration"}'; exit 1; }
+    [ "$JOBS" != refused ] || { echo '{"message":"Resource not accessible by integration"}'; exit 1; }
+    [ "$JOBS" != outage ] || { echo '{"message":"Server Error"}'; exit 1; }
     while [ "$1" != --jq ]; do shift; done
     jq -r "$2" <<< "{\"jobs\":[{\"name\":\"a\",\"conclusion\":\"success\"},{\"name\":\"b\",\"conclusion\":\"$JOBS\"}]}" ;;
   'issue list') echo "$ISSUES" ;;
@@ -26,7 +27,7 @@ chmod +x "$work/bin/gh"
 
 open='[{"number":7,"title":"Scheduled run failed: CI"}]'
 failed=0
-# expect <create|comment|close|none> <failed input> <conclusion of a job, or unreadable> <open issues>
+# expect <create|comment|close|none|exit 1> <failed input> <conclusion of a job, refused or outage> <open issues>
 expect() {
   local got
   : > "$work/did"
@@ -42,5 +43,7 @@ expect none false success '[]'
 expect close false skipped "$open"
 expect comment false cancelled "$open"
 expect create false timed_out '[]'
-expect close false unreadable "$open"
+expect close false refused "$open"
+expect 'exit 1' false outage "$open"
+expect comment true outage "$open"
 exit "$failed"
