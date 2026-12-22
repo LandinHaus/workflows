@@ -179,8 +179,20 @@ jobs:
           failed=0
           for tarball in "$PACKAGES"/*/*.tgz; do
             # The call npm publish makes: tar reads a crafted tarball differently from npm, so it could check another manifest.
-            manifest=$(node -e 'require(process.argv[1]).manifest(process.argv[2], { fullMetadata: true, fullReadJson: true })
-              .then((manifest) => console.log(JSON.stringify(manifest)))' "$pacote" "$tarball")
+            # npm also reads the file that .git/HEAD of a tarball names, such as this job's environment, and publishes its
+            # content as gitHead. npm pack and pnpm pack never pack a .git.
+            manifest=$(node -e '
+              const [path, tarball, dir] = process.argv.slice(1)
+              const pacote = require(path)
+              const read = async () => {
+                await pacote.extract(tarball, dir)
+                if (require("node:fs").existsSync(dir + "/.git")) throw new Error("it holds a .git")
+                return pacote.manifest(tarball, { fullMetadata: true, fullReadJson: true })
+              }
+              read().then((manifest) => console.log(JSON.stringify(manifest)), (error) => {
+                console.error("::error::A tarball is refused: " + JSON.stringify(error.message))
+                process.exitCode = 1
+              })' "$pacote" "$tarball" "$(mktemp -d)")
             spec=$(jq -r '.name + "@" + .version' <<< "$manifest")
             if [[ ! $spec =~ $valid ]]; then echo "::error::A tarball holds no valid package name and version"; exit 1; fi
             if ! jq -e "$settings" <<< "$manifest" > /dev/null; then

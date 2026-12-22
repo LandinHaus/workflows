@@ -170,6 +170,7 @@ for name in --json $'a\n::error::b' '@demo/a b'; do
   tarballs "$name@1.0.0"
   echo "$name" > "$work/registry"
   if publish; then fail "name $name: the step passed"; fi
+  if grep -q '^::error::b' "$work/out"; then fail "name $name: it wrote a line of the log"; fi
   expect "name $name" "$(cat "$work/calls")" ''
 done
 
@@ -194,6 +195,14 @@ for second in other/package.json package/c:package.json; do
   grep -q '::error::publishConfig of @demo/a@1.2.0' "$work/out" || fail "second manifest $second: no error"
   expect "second manifest $second" "$(cat "$work/calls")" ''
 done
+# npm would publish the content of the file .git/HEAD names as gitHead.
+rm "$work/package/c:package.json"
+mkdir "$work/package/.git"
+echo "ref: $work/registry" > "$work/package/.git/HEAD"
+tarballs @demo/a@1.2.0
+if publish; then fail '.git in a tarball: the step passed'; fi
+grep -q '::error::A tarball is refused: "it holds a .git"' "$work/out" || fail '.git in a tarball: no error'
+expect '.git in a tarball' "$(cat "$work/calls")" ''
 
 [ "$failed" -eq 0 ] && echo "publish-npm: all cases passed"
 exit "$failed"
