@@ -223,26 +223,9 @@ repos:
       settings: ['main']
   RangeFoundry/.github:
     allowlist: ['LandinHaus/workflows/.github/workflows/*@*', 're-actors/alls-green@*']
-  RangeFoundry/autolever:
-    allowlist: ['LandinHaus/workflows/.github/workflows/*@*', 'LandinHaus/workflows/actions/*@*', 'googleapis/release-please-action@*', 're-actors/alls-green@*']
-    environments:
-      github-pages: ['main', 'tag:v*']
-      release: ['main']
   RangeFoundry/brand:
     allowlist: ['LandinHaus/workflows/.github/workflows/*@*', 'LandinHaus/workflows/actions/*@*', 'googleapis/release-please-action@*', 'pnpm/action-setup@*', 're-actors/alls-green@*']
     environments:
-      npm: ['main']
-      release: ['main']
-  RangeFoundry/feeder:
-    allowlist: ['LandinHaus/workflows/.github/workflows/*@*', 'LandinHaus/workflows/actions/*@*', 'googleapis/release-please-action@*', 're-actors/alls-green@*']
-    environments:
-      github-pages: ['main', 'tag:v*']
-      release: ['main']
-  RangeFoundry/workbench:
-    required_checks: [check, e2e]
-    allowlist: ['LandinHaus/workflows/.github/workflows/*@*', 'LandinHaus/workflows/actions/*@*', 'anchore/scan-action@*', 'astral-sh/setup-uv@*', 'docker/build-push-action@*', 'docker/login-action@*', 'docker/metadata-action@*', 'googleapis/release-please-action@*', 'ossf/scorecard-action@*', 'pnpm/action-setup@*']
-    environments:
-      github-pages: ['main']
       npm: ['main']
       release: ['main']
   eikelandin/.github:

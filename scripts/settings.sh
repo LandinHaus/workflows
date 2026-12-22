@@ -441,9 +441,9 @@ self_test() {
   local w got
   # every repository's owner is an organization of the file or the user eikelandin, and each resolves
   jq -e '(.orgs | keys) as $o | .repos | keys | all(split("/")[0] | IN($o[] , "eikelandin"))' <<<"$STATE" >/dev/null
-  # overrides: workbench requires e2e too, allowlists add to the defaults, environments come from the entry
-  w=$(repo_want RangeFoundry/workbench)
-  jq -e '.required_checks == ["check","e2e"] and (.allowlist | index("crate-ci/typos@*") and index("anchore/scan-action@*"))
+  # an entry's allowlist adds to the defaults, environments come from the entry
+  w=$(repo_want RangeFoundry/brand)
+  jq -e '.required_checks == ["check"] and (.allowlist | index("crate-ci/typos@*") and index("pnpm/action-setup@*"))
     and .repo.allow_merge_commit == false and .environments.npm == ["main"]' <<<"$w" >/dev/null
   jq -e '.required_checks == ["check"]' <<<"$(repo_want CedarLoom/brand)" >/dev/null
   # every fork pull request from an outside contributor waits for approval: each organization and repository wants it
@@ -474,7 +474,7 @@ self_test() {
   if repo_want nobody/nothing >/dev/null 2>&1; then return 1; fi
   # the organization allowlist is the union of its repositories' allowlists, and only its own
   got=$(org_allowlist RangeFoundry)
-  jq -e 'index("anchore/scan-action@*") and index("crate-ci/typos@*") and (index("CedarLoom/.github/.github/workflows/*@*") | not)' <<<"$got" >/dev/null
+  jq -e 'index("pnpm/action-setup@*") and index("crate-ci/typos@*") and (index("CedarLoom/.github/.github/workflows/*@*") | not)' <<<"$got" >/dev/null
   # rules: live parameters stay under wanted ones, other rule types stay, required checks fill in
   got=$(desired_rules "$(jq -c '.rulesets.main' <<<"$w")" '["check","e2e"]' <<<'{"rules":[{"type":"update"},{"type":"pull_request","parameters":{"allowed_merge_methods":["merge","squash"],"required_review_thread_resolution":false,"automatic_copilot_code_review_enabled":false}},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"checks","integration_id":15368}]}}]}')
   jq -e '[.[].type] | sort == ["code_scanning","deletion","non_fast_forward","pull_request","required_linear_history","required_signatures","required_status_checks","update"]' <<<"$got" >/dev/null
