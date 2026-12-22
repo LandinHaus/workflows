@@ -1,24 +1,25 @@
 name: Publish npm
 
 # Reusable: publishes the npm packages of a release tag with provenance, through npm trusted publishing (OIDC, no npm
-# token or secret). It checks out `tag`, installs, runs the build command and publishes; a repository with a
-# `pnpm-lock.yaml` publishes with `pnpm publish -r`, which skips every version that is already on npm, any other one
-# publishes its single root package and skips it when its version is already on npm. A re-run after a failure
-# therefore publishes only what is missing.
+# token or secret), in two jobs. `pack` runs the repository's own code: it checks out `tag`, installs, runs the build
+# command and packs, with no right to publish. `publish` holds the OIDC token: it checks out nothing, builds nothing and
+# publishes the tarballs `pack` uploaded.
+# With a `pnpm-lock.yaml` every package of the workspace is packed, its root included, else the root package alone; a
+# package with `"private": true` is left out. A version that is already on npm is skipped, so a re-run after a failure
+# publishes only what is missing.
 # The caller grants `contents: read` and `id-token: write` to the calling job (a called workflow can only lower the
 # permissions of its caller), runs it after the release exists (for example after release-please) and passes the
 # release tag. npm checks the filename of the CALLING workflow, so the trusted publisher of each package on npmjs.com
 # names the caller's file (for example `release.yml`), not this one, and the environment passed as `environment` (empty
 # when none is passed). A trusted publisher has no branch field: a caller limits publishing to its default branch with
 # an environment whose deployment branch policy allows only that branch, see docs/ci-conventions.md.
-# The repository's own code (install, build) runs in this job while it holds the OIDC token: install scripts are
-# switched off, the build command is the caller's. Publish scripts (prepack, prepublishOnly) do not run either, so
-# anything a package needs before it is packed belongs in the build command. Prerelease versions are not supported (npm
-# refuses them without a dist-tag). npm records the commit of the run that publishes as the provenance source, so the
-# caller calls this workflow in the run that created the release.
-# A package must exist on npm before its trusted publisher can be set, so the job skips, with a warning, every package
-# that is not on npm yet; the owner publishes its first version by hand, see docs/ci-conventions.md. A repository
-# without a lockfile installs nothing.
+# No lifecycle script runs, neither on install nor on pack (prepack, prepare), so anything a package needs before it is
+# packed belongs in the build command. Prerelease versions are not supported (npm refuses them without a dist-tag). npm
+# records the commit of the run that publishes as the provenance source, so the caller calls this workflow in the run
+# that created the release.
+# A package must exist on npm before its trusted publisher can be set, so a package that is not on npm yet is not
+# published and fails the job after every other package is published; the owner publishes its first version by hand, see
+# docs/ci-conventions.md. A repository without a lockfile installs nothing.
 on:
   workflow_call:
     inputs:
@@ -29,7 +30,7 @@ on:
       node-version:
         type: string
         default: '24'
-        description: Node.js version for setup-node. Trusted publishing needs npm 11.5.1 or later, which Node 24 and later bring (Node 22 ships npm 10); the job fails when the npm of this version is older.
+        description: Node.js version for setup-node, in both jobs. Trusted publishing needs npm 11.5.1 or later, which Node 24 and later bring (Node 22 ships npm 10); the job fails when the npm of this version is older.
       build-command:
         type: string
         default: ''
@@ -44,14 +45,13 @@ on:
 permissions: {}
 
 jobs:
-  publish:
+  pack:
     runs-on: ubuntu-latest
-    # An empty name runs the job in no environment: same OIDC claims as without the key, no deployment (run 47076589823).
-    environment: ${{ inputs.environment }}
     timeout-minutes: 20
     permissions:
       contents: read
-      id-token: write
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,15 +63,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
-          registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: npm supports trusted publishing
-        run: |
-          found=$(npm --version)
-          if [ "$(printf '%s\n' 11.5.1 "$found" | sort -V | head -n 1)" != 11.5.1 ]; then
-            echo "::error::npm $found is older than 11.5.1, which trusted publishing needs. Pass node-version 24 or later."
-            exit 1
-          fi
       - name: Install
         env:
           USE_PNPM: ${{ hashFiles('pnpm-lock.yaml') != '' }}
@@ -88,11 +80,84 @@ jobs:
         env:
           BUILD_COMMAND: ${{ inputs.build-command }}
         run: bash -eo pipefail -c "$BUILD_COMMAND"
-      - name: Publish with provenance
+      - id: pack
+        name: Pack
         env:
           USE_PNPM: ${{ hashFiles('pnpm-lock.yaml') != '' }}
+          DIRS: ${{ runner.temp }}/package-dirs
+          PACKAGES: ${{ runner.temp }}/packages
         run: |
-          set -eu
+          set -euo pipefail
+          # One folder per line, a dependency before its dependents. Without pnpm-workspace.yaml, pnpm -r would also take
+          # every nested package.json, such as an example's. Without verify-deps-before-run=false, exec may install again,
+          # with lifecycle scripts; without ignore-workspace-cycles, pnpm 12 stops at packages that depend on each other.
+          : > "$DIRS"
+          if [ "$USE_PNPM" = true ] && [ -f pnpm-workspace.yaml ]; then
+            # shellcheck disable=SC2016 # the shell pnpm starts in each package expands it
+            pnpm -r --config.verify-deps-before-run=false --config.ignore-workspace-cycles=true --workspace-concurrency=1 exec sh -c 'pwd >> "$DIRS"'
+          fi
+          grep -qxF "$PWD" "$DIRS" || echo "$PWD" >> "$DIRS"
+          count=0
+          while IFS= read -r dir; do
+            public=$(jq -r '.private != true and .name != null and .version != null' "$dir/package.json")
+            [ "$public" = true ] || continue
+            count=$((count + 1))
+            # A numbered folder each: the publish job keeps this order.
+            printf -v out '%s/%03d' "$PACKAGES" "$count"
+            mkdir -p "$out"
+            # pnpm before 12 knows no --ignore-scripts on pack, only the setting.
+            if [ "$USE_PNPM" = true ]; then
+              pnpm --dir "$dir" pack --config.ignore-scripts=true --pack-destination "$out" < /dev/null
+            else
+              npm pack --ignore-scripts --pack-destination "$out" < /dev/null
+            fi
+          done < "$DIRS"
+          if [ "$count" -eq 0 ]; then
+            echo '::error::No package to publish: every package.json is private or has no name or version.'
+            exit 1
+          fi
+          # A name of its own keeps two calls, or a re-run of all jobs, in one run apart.
+          echo "artifact=$(mktemp -u npm-packages-XXXXXXXX)" >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.pack.outputs.artifact }}
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+
+  # Holds the OIDC token, so it checks out nothing and runs no code of the repository.
+  publish:
+    needs: pack
+    runs-on: ubuntu-latest
+    # An empty name runs the job in no environment: same OIDC claims as without the key, no deployment (run 47076589823).
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      # By id, not by name: exactly what `pack` uploaded, whatever another job of the run uploads.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.pack.outputs.artifact-id }}
+          path: ${{ runner.temp }}/packages
+          merge-multiple: true # an artifact never names a folder
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: npm supports trusted publishing
+        run: |
+          found=$(npm --version)
+          if [ "$(printf '%s\n' 11.5.1 "$found" | sort -V | head -n 1)" != 11.5.1 ]; then
+            echo "::error::npm $found is older than 11.5.1, which trusted publishing needs. Pass node-version 24 or later."
+            exit 1
+          fi
+      - name: Publish with provenance
+        env:
+          PACKAGES: ${{ runner.temp }}/packages
+        run: |
+          set -euo pipefail
           # on_npm <spec>: prints yes when npm has the package or version, no when npm answers E404, fails on any other error.
           on_npm() {
             if npm view "$1" version >"$RUNNER_TEMP/npm-view.out" 2>"$RUNNER_TEMP/npm-view.err"; then
@@ -104,39 +169,45 @@ jobs:
               return 1
             fi
           }
-          # A package that is not on npm yet has no trusted publisher, so publishing it would fail: the owner publishes its
-          # first version by hand.
-          not_yet() {
-            echo "::warning::$1 is not on npm yet, so it is not published. Publish its first version by hand and set its trusted publisher (docs/ci-conventions.md in LandinHaus/workflows, Publishing to npm)."
-          }
-          if [ "$USE_PNPM" = true ]; then
-            filters=()
-            # Every package pnpm publish -r would take: not private, and not the root of a workspace (a repository
-            # without pnpm-workspace.yaml publishes its root).
-            root=
-            if [ -f pnpm-workspace.yaml ]; then root=$PWD; fi
-            names=$(pnpm ls -r --depth -1 --json | jq -r --arg root "$root" '.[] | select(.private != true and .path != $root) | .name')
-            for name in $names; do
-              state=$(on_npm "$name")
-              if [ "$state" = yes ]; then filters+=(--filter "$name"); else not_yet "$name"; fi
-            done
-            if [ "${#filters[@]}" -eq 0 ]; then
-              echo "No package of this repository is on npm yet: nothing published"
-              exit 0
+          # The tarballs come from the job that ran the repository's code, so a build dependency may have written them. npm
+          # takes every publishConfig key as a setting of the publish, so only these pass: npm's own for a publish and those pnpm
+          # pack leaves in. npm view takes a name as an address too, so only a plain package name reaches it.
+          settings='(.publishConfig // {} | keys) - ["access", "directory", "executableFiles", "linkDirectory", "provenance", "registry", "tag"] == []
+            and (.publishConfig.registry // "https://registry.npmjs.org" | rtrimstr("/")) == "https://registry.npmjs.org"'
+          valid='^(@[A-Za-z0-9~][A-Za-z0-9._~-]*/)?[A-Za-z0-9~][A-Za-z0-9._~-]*@[0-9][0-9A-Za-z.+-]*$'
+          pacote=$(npm root -g)/npm/node_modules/pacote
+          failed=0
+          for tarball in "$PACKAGES"/*/*.tgz; do
+            # npm's own reader, with the call npm publish makes: tar could find another manifest. npm also reads git data from a
+            # .git in the tarball, which no package needs (pnpm 10 packs one when "files" matches it).
+            manifest=$(node -e '
+              const [path, tarball, dir] = process.argv.slice(1)
+              const pacote = require(path)
+              const read = async () => {
+                await pacote.extract(tarball, dir)
+                if (require("node:fs").existsSync(dir + "/.git")) throw new Error("it holds a .git")
+                return pacote.manifest(tarball, { fullMetadata: true, fullReadJson: true })
+              }
+              read().then((manifest) => console.log(JSON.stringify(manifest)), (error) => {
+                console.error("::error::A tarball is refused: " + JSON.stringify(error.message))
+                process.exitCode = 1
+              })' "$pacote" "$tarball" "$(mktemp -d)")
+            spec=$(jq -r '.name + "@" + .version' <<< "$manifest")
+            if [[ ! $spec =~ $valid ]]; then echo "::error::A tarball holds no valid package name and version"; exit 1; fi
+            if ! jq -e "$settings" <<< "$manifest" > /dev/null; then
+              echo "::error::publishConfig of $spec may hold only access, directory, executableFiles, linkDirectory, provenance, tag and the registry https://registry.npmjs.org"
+              exit 1
             fi
-            pnpm "${filters[@]}" publish -r --provenance --access public --no-git-checks --ignore-scripts
-            exit 0
-          fi
-          name=$(node -p "require('./package.json').name")
-          version=$(node -p "require('./package.json').version")
-          state=$(on_npm "$name")
-          if [ "$state" = no ]; then
-            not_yet "$name"
-            exit 0
-          fi
-          state=$(on_npm "$name@$version")
-          if [ "$state" = yes ]; then
-            echo "$name@$version is already on npm: skipped"
-            exit 0
-          fi
-          npm publish --provenance --access public --ignore-scripts
+            name=${spec%@*}
+            state=$(on_npm "$name")
+            if [ "$state" = no ]; then
+              # It has no trusted publisher yet, so publishing it would fail.
+              echo "::error::$name is not on npm yet, so $spec was not published. Its owner publishes this version by hand from the release tag, re-runs this job and sets the package's trusted publisher on npmjs.com before the next release; a package that is not for npm gets \"private\": true (docs/ci-conventions.md in LandinHaus/workflows, Publishing to npm)."
+              failed=1
+              continue
+            fi
+            state=$(on_npm "$spec")
+            if [ "$state" = yes ]; then echo "$spec is already on npm: skipped"; continue; fi
+            npm publish "$tarball" --provenance --access public --ignore-scripts
+          done
+          exit "$failed"

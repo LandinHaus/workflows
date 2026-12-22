@@ -19,6 +19,7 @@ ARG ACTIONLINT_VERSION=1.7.12
 ARG SHELLCHECK_VERSION=0.11.0
 ARG ZIZMOR_VERSION=1.33.1
 ARG JQ_VERSION=1.7.1
+ARG YQ_VERSION=4.55.1
 
 RUN set -eu; \
   arch=$(dpkg --print-architecture); \
@@ -31,6 +32,7 @@ RUN set -eu; \
       zizmor_target=x86_64-unknown-linux-gnu; \
       zizmor_sha=3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43; \
       jq_sha=5942c9b0934e510ee61eb3e30273f1b3fe2590df93933a93d7c58b81d19c8ff5; \
+      yq_sha=6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9; \
       ;; \
     arm64) \
       actionlint_arch=arm64; \
@@ -40,6 +42,7 @@ RUN set -eu; \
       zizmor_target=aarch64-unknown-linux-gnu; \
       zizmor_sha=aa487c792a7cbbe86e4f8dccd3b66de33b3b51813c090aaa0842d7ea08a3fc35; \
       jq_sha=4dd2d8a0661df0b22f1bb9a1f9830f06b6f3b8f7d91211a1ef5d7c4f06a8b4a5; \
+      yq_sha=69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9; \
       ;; \
     *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
   esac; \
@@ -61,6 +64,9 @@ RUN set -eu; \
   curl -fsSL "https://github.com/jqlang/jq/releases/download/jq-${JQ_VERSION}/jq-linux-${arch}" \
     -o /usr/local/bin/jq; \
   printf '%s  %s\n' "$jq_sha" /usr/local/bin/jq | sha256sum -c -; \
-  chmod 0755 /usr/local/bin/actionlint /usr/local/bin/shellcheck /usr/local/bin/zizmor /usr/local/bin/jq
+  curl -fsSL "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_${arch}" \
+    -o /usr/local/bin/yq; \
+  printf '%s  %s\n' "$yq_sha" /usr/local/bin/yq | sha256sum -c -; \
+  chmod 0755 /usr/local/bin/actionlint /usr/local/bin/shellcheck /usr/local/bin/zizmor /usr/local/bin/jq /usr/local/bin/yq
 
 USER node
