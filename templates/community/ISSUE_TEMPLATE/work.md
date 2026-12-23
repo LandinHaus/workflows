@@ -11,7 +11,7 @@ labels: cl:needs-triage
 **Done when:**
 - <!-- one result per item, then Check: and the command that checks it in backticks, as in: The export writes a CSV file. Check: `npm test -- export` -->
 
-**Size:** <!-- S, M or L (L splits into several cards) -->
+**Size:** <!-- S, M or L (L is fine for one coherent change; split only into parts that stand alone) -->
 
 **Not in scope:**
 
