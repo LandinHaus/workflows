@@ -46,7 +46,7 @@ body:
     id: size
     attributes:
       label: Size
-      description: S or M for one pull request; L is more and splits into several cards.
+      description: L is fine for one coherent change; split only into parts that stand alone.
       options:
         - S
         - M
