@@ -99,6 +99,9 @@ Dependency review and GitHub Actions: dependency review lists an action version 
 | `build-mode` | `none` | `none`, `autobuild` or `manual` for every language of the call |
 | `build-command` | empty | shell command that builds the code when `build-mode` is `manual` |
 | `queries` | empty | query suite passed to CodeQL init, for example `security-and-quality` (maintainability and reliability queries on top of the security ones); empty runs the default suite |
+| `single-job` | `false` | `true` analyzes every language in one job on one runner, one after the other, in place of one job per language; the results keep their category per language |
+
+Set `single-job` where another job of the run takes longer than CodeQL does for all its languages together: it frees a runner per further language and nothing waits longer. Elsewhere CodeQL ends later (about 25 s for `actions` and `python`, measured 2026-12-24). When one language fails, the job fails and no language uploads its results.
 
 A repository with compiled code calls `codeql.yml` twice: once with `build-mode: none` for `actions` and the interpreted languages, once with `languages: '["c-cpp"]'`, `build-mode: manual` and its build command. The C and C++ build with PlatformIO (`build-command: pio run`) is unverified: CodeQL's tracing of the PlatformIO cross-compiler has not been tested.
 
