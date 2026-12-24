@@ -56,12 +56,9 @@ There is no typos check and no tests guard. Focused and skipped tests are caught
 - Every `uses:` names a full 40-character commit SHA with the version as a comment: `uses: LandinHaus/workflows/.github/workflows/gates.yml@<sha> # v0.1.0`. No tag, no branch.
 - The SHA of a release: `gh api repos/LandinHaus/workflows/commits/v0.1.0 --jq .sha`.
 - Releases of this repository are immutable; a published tag cannot move.
-- Dependabot keeps pins current with a cooldown of 3 days in every ecosystem (`templates/dependabot.yml`). The pins of `LandinHaus/workflows` have their own group, so they arrive as their own pull request.
-- The caller's `pin-auto-merge.yml` runs on `pull_request` with `paths: ['.github/workflows/**']`, so only a pull request that changes a workflow starts it. `pin-auto-merge.yml` turns on auto-merge for that pull request when it changes nothing but those pins, by a minor or patch update, and Dependabot made every commit (author `dependabot[bot]`, committer `web-flow`, signature verified); the ruleset adds it to the merge queue once `check` is green, and the queue merges it. A major update, a pull request that also changes any other dependency, and one with a commit by anyone else wait for the owner; a run that finds one turns auto-merge off, also when the owner turned it on, and the owner turns it on again after the last push. Auto-merge is bound to the head commit the run checked, so a later push needs a run of its own.
-- `pin-auto-merge.yml` goes only into a repository whose ruleset requires `check`. It calls the GraphQL mutation `enablePullRequestAutoMerge`, not `gh pr merge --auto`, which merges at once when no required check is pending (cli/cli#8792). Without a pending required check GitHub refuses the mutation (`Pull request is in unstable status` or `clean status`), the job fails and nothing merges (observed 2026-11-04 in #26 and #27).
+- Dependabot keeps pins current with a cooldown of 3 days in every ecosystem (`templates/dependabot.yml`). The pins of `LandinHaus/workflows` have their own group, so they arrive as their own pull request. It needs no review and merges like every other pull request once `check` is green.
 - Accepted risk: a compromised release of `LandinHaus/workflows` reaches every caller without a review, after the 3-day cooldown. Immutable releases, SHA pins, zizmor and the owner's review and merge of every change an agent makes to the shared workflows limit it.
 - zizmor's `dependabot-cooldown` audit asks for 7 days. `gates.yml` writes a zizmor config with 3 days when the repository has none; a repository with its own `zizmor.yml` sets `rules.dependabot-cooldown.config.days: 3` there.
-- Auto-merge turned on with `GITHUB_TOKEN` merges as `github-actions[bot]`, and GitHub starts no workflow for events caused by that token, so the pin merge itself runs no push workflow on `main`; the next push runs CI and release-please over it, and the weekly run runs CI (expected from GitHub's documentation, not yet observed).
 - The templates pin each action they share with `.github/workflows` at the same SHA, and the templates steps of the `self-tests` job of `ci.yml` fail when a template drifts. Dependabot's `github-actions` ecosystem is documented for `/` (`/.github/workflows` and root `action.yml`, https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#directories-or-directory), and cross-directory `group-by: dependency-name` skips security updates and cannot pair different subpath dependency names such as `github/codeql-action/init` and `github/codeql-action/upload-sarif`. Instead, `.github/workflows/sync-template-pins.yml` triggers via `workflow_run` after a failed `CI` run on a Dependabot pull request of this repository, applies the bumped SHAs and version comments from `.github/workflows/*.yml` to `templates/*.yml` via `scripts/sync-template-pins.mjs`, and commits them through GitHub's `createCommitOnBranch` mutation with `[dependabot skip]` in the commit body (so Dependabot can still rebase) using the release App token (`contents: write` only, required) so CI re-runs green automatically. `.github/dependabot.yml` groups `github/codeql-action*` major updates so `init` and `analyze` bump together; if a major security update ever splits them across pull requests, update the remaining subpath and `templates/scorecard.yml` together by hand.
 - Manual bumps, which Dependabot does not see: the pins of `ossf/scorecard-action` in `templates/scorecard.yml`, the actionlint, ShellCheck and pyflakes release pins and SHA-256 checksums (in `gates.yml` and in the templates steps of `self-tests` in `ci.yml`), the zizmor version (in `gates.yml`), and the dev container base image digest and pinned tool versions/checksums (in `.devcontainer/Dockerfile`), each at least 3 days old like the Dependabot cooldown.
 
@@ -210,8 +207,6 @@ jobs:
 | `node-version` | `24` | Node.js for `setup-node`; trusted publishing needs npm 11.5.1 or later, which Node 24 and later bring (Node 22 ships npm 10); the publish job fails on an older npm |
 | `build-command` | empty | shell command that builds the packages after install; empty runs no build |
 | `environment` | empty | GitHub environment the publish job runs in, for example `npm`, so its deployment branch policy limits which branches can publish (section Publishing to npm); empty runs the job in no environment |
-
-`pin-auto-merge.yml`: no inputs.
 
 `pages.yml`:
 
@@ -369,7 +364,7 @@ This repository's `ci.yml` runs `test/publish-npm/run.sh`, which reads `publish-
 `pages.yml` deploys one Pages artifact: the newest release at the root and `main` under `/next/`. `templates/pages.yml` is its caller.
 
 - Events: the caller runs it on `pull_request` only when `ci.yml` builds no site, after each completed run of its Release workflow (`workflow_run`) and on `workflow_dispatch`. Only a `workflow_run` or `workflow_dispatch` run on `main` deploys; every other event builds the checked-out ref as the root site and deploys nothing. The caller's default branch is `main`: `workflow_run` runs on the default branch, and under any other name nothing deploys.
-- No deploy on a push to `main` or on `release`: a release created with `GITHUB_TOKEN` starts no `release` run, and a run started from a tag may not deploy to the `github-pages` environment. The Release workflow runs on every push to `main`, so the deploy after it also covers changes to `main`. A pin merge made with `GITHUB_TOKEN` starts no Release run, so `/next/` shows it after the next push.
+- No deploy on a push to `main` or on `release`: a release created with `GITHUB_TOKEN` starts no `release` run, and a run started from a tag may not deploy to the `github-pages` environment. The Release workflow runs on every push to `main`, so the deploy after it also covers changes to `main`.
 - A project that ships prereleases, such as tags `web-v0.3.0` marked as prerelease, passes both inputs; the newest of its prereleases and full releases is the root:
 
   ```yaml
@@ -389,7 +384,7 @@ This repository's `ci.yml` runs `test/publish-npm/run.sh`, which reads `publish-
 - `actions/upload-pages-artifact` leaves out hidden files and folders, such as `.well-known/`.
 - The Pages build gates no merge: `needs` of `check` names only jobs of `ci.yml`.
 - `pages.yml` sets no `concurrency`: the caller owns it. A deploy is never canceled; a newer run waits, and a newer waiting run replaces an older one.
-- A deploy runs only while its build is current. The deploy job reads `main`'s head and the newest release by the same `tag-pattern` and `include-prereleases` rule as the build. When either changed since the build, it skips `deploy-pages` with a notice, so an older build never replaces a newer site, as when an older run is re-run. The next Pages run deploys. A change that starts no Release run, such as a pin merge made with `GITHUB_TOKEN` or a release published by hand, waits for it or for a manual run. While pushes to `main` come faster than a build and deploy, each run skips, and the last one deploys.
+- A deploy runs only while its build is current. The deploy job reads `main`'s head and the newest release by the same `tag-pattern` and `include-prereleases` rule as the build. When either changed since the build, it skips `deploy-pages` with a notice, so an older build never replaces a newer site, as when an older run is re-run. The next Pages run deploys. A change that starts no Release run, such as a release published by hand, waits for it or for a manual run. While pushes to `main` come faster than a build and deploy, each run skips, and the last one deploys.
 - Repository settings: the owner sets the Pages source "GitHub Actions" (checklist step 2); `settings/github.yml` limits the `github-pages` environment to the deployment branch `main`.
 - The caller job grants `contents: read`, `pages: write` and `id-token: write`; the build job keeps `contents: read`, and only the deploy job, which runs no repository code, holds `pages: write` and `id-token: write`, beside `contents: read` for its freshness check. A pull request run skips the deploy job, so it still builds where its token is read-only, as for a fork (expected from GitHub's documentation, not yet observed; the first deploy through the called workflow is not yet observed either).
 - The `workflow_run` trigger draws zizmor's `dangerous-triggers` finding in the caller; the template ignores it on that line, since the called workflow reads nothing of the triggering run.
@@ -400,7 +395,7 @@ An owner or repository with the Actions policy `selected` and SHA pinning requir
 
 - `LandinHaus/workflows/.github/workflows/*@*` (one entry for every shared workflow; whether the wildcard matches a workflow path is not yet tested). Needed only by owners other than LandinHaus: a repository of the LandinHaus organization with the `selected` policy already allows workflows of its own owner (run 41813931310).
 - `LandinHaus/workflows/actions/*@*` for `actions/finish-release`, which every release template runs. Like the entry above, needed by owners other than LandinHaus.
-- the third-party actions used inside the shared workflows: `zizmorcore/zizmor-action@*`, `amannn/action-semantic-pull-request@*`, `dependabot/fetch-metadata@*`, `pnpm/action-setup@*`, `googleapis/release-please-action@*`
+- the third-party actions used inside the shared workflows: `zizmorcore/zizmor-action@*`, `amannn/action-semantic-pull-request@*`, `pnpm/action-setup@*`, `googleapis/release-please-action@*`
 - the third-party actions of the templates the repository uses: `re-actors/alls-green@*`, `ossf/scorecard-action@*`, and `dorny/paths-filter@*` where an area filter runs
 
 ## Settings as code
@@ -411,7 +406,7 @@ An owner or repository with the Actions policy `selected` and SHA pinning requir
 - after the merge to `main`: `apply`, in the environment `settings`, which sets each change and reads it back;
 - every night: `plan`, which opens or updates the one open issue `Settings drift`, and closes it when nothing differs. To keep a value someone changed by hand, write it into the file; else the next merge sets it back.
 
-The file has `defaults` for every repository, `repos` with what a repository adds or overrides (its allowlist entries beyond the default four, its environments and their deployment branches, `required_checks`), `orgs`, `org_defaults`, and `fork_policy_only` with the owners' public forks, of which it manages only the fork pull request policy. It manages:
+The file has `defaults` for every repository, `repos` with what a repository adds or overrides (its allowlist entries beyond the default three, its environments and their deployment branches, `required_checks`), `orgs`, `org_defaults`, and `fork_policy_only` with the owners' public forks, of which it manages only the fork pull request policy. It manages:
 
 | Scope | Settings |
 |---|---|
@@ -444,19 +439,15 @@ The environment `settings` deploys from `main` only, so the write key never reac
 
 ## Checklist for a new public repository
 
-1. Copy the templates, except `pin-auto-merge.yml`, and `pages.yml` only into a repository with a site; set the release SHA (section Pins and versions).
+1. Copy the templates, `pages.yml` only into a repository with a site; set the release SHA (section Pins and versions).
 2. A repository that releases: add `release-please-config.json` and `.release-please-manifest.json`, create the environment `release` with the deployment branch `main` only (an environment GitHub creates allows every branch), read it back with `gh api repos/<owner>/<repo>/environments/release/deployment-branch-policies --jq '[.branch_policies[].name]'` (prints `["main"]`), and only then set in it the variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY` of its owner's release GitHub App (the job of `release-please.yml`, which the release templates call, runs in it). A repository that publishes to npm creates the environment `npm` the same way before its first release, with no variable or secret. A repository with a site also sets the Pages source "GitHub Actions" (Settings, Pages); `gh api repos/<owner>/<repo>/pages --jq .build_type` prints `workflow`.
 3. Commit `AGENTS.md` ([the handbook's layout](https://github.com/LandinHaus/handbook/blob/main/docs/agents.md#agentsmd-layout)) and a `CLAUDE.md` that holds `@AGENTS.md`.
-4. Open the first pull request. Once its `check` and CodeQL have passed, add the repository to `repos` in `settings/github.yml` by a pull request of this repository: the allowlist entries its workflows use beyond the defaults (section Allowlist), and its environments (`release`, `github-pages`, `npm`) with the deployment branch `main`. The plan of that pull request lists every setting it changes; the merge applies them, with the default-branch ruleset that requires `check` and CodeQL, and auto-merge.
+4. Open the first pull request. Once its `check` and CodeQL have passed, add the repository to `repos` in `settings/github.yml` by a pull request of this repository: the allowlist entries its workflows use beyond the defaults (section Allowlist), and its environments (`release`, `github-pages`, `npm`) with the deployment branch `main`. The plan of that pull request lists every setting it changes; the merge applies them, with the default-branch ruleset that requires `check` and CodeQL.
 5. In an organization, the owner then adds the merge queue to the `main` ruleset by hand, since `settings/github.yml` holds no queue rule: squash, every entry must pass, groups of 1 to 5 (wait 5 minutes), 2 builds at a time, 60 minute check timeout. A personal-account repository cannot use the queue.
-6. Copy `pin-auto-merge.yml`.
 
 ## Private repositories
 
-Private repositories are not named in `settings/github.yml`: the plan finds each one and sets only its fork pull request policy (section Settings as code). The owner sets the other `defaults` of that file by hand, without rulesets. On GitHub Free a private repository has no rulesets, so CI reports and cannot block a merge, and CodeQL, dependency review and secret scanning do not run. A private repository differs from the templates in two places:
-
-- `ci.yml` calls `gates.yml` with `dependency-review: false`, has no `codeql` job and does not list it in `needs` of `failure-issue`: without GitHub Code Security, dependency review fails its job and the CodeQL upload fails, so `check` would stay red.
-- No `pin-auto-merge.yml`: without a ruleset there is no required check for auto-merge to wait for.
+Private repositories are not named in `settings/github.yml`: the plan finds each one and sets only its fork pull request policy (section Settings as code). The owner sets the other `defaults` of that file by hand, without rulesets. On GitHub Free a private repository has no rulesets, so CI reports and cannot block a merge, and CodeQL, dependency review and secret scanning do not run. A private repository differs from the templates in one place: `ci.yml` calls `gates.yml` with `dependency-review: false`, has no `codeql` job and does not list it in `needs` of `failure-issue`: without GitHub Code Security, dependency review fails its job and the CodeQL upload fails, so `check` would stay red.
 
 Each private repository writes this deviation down with its substitute gates:
 

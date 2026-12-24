@@ -1,5 +1,5 @@
 # Copy to .github/dependabot.yml and keep the entries of the ecosystems the repository uses.
-# Pins of LandinHaus/workflows get their own group, so pin-auto-merge.yml merges them alone.
+# Pins of LandinHaus/workflows get their own group, so they arrive as their own pull request.
 # A 3-day cooldown lets a broken or malicious release be pulled first. The fixed commit prefix gives every update the
 # title chore(deps) or chore(deps-dev), which the pr-title gate accepts and release-please leaves out of the release
 # notes, without Dependabot guessing the style from history.

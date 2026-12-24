@@ -9,8 +9,7 @@ name: Pages
 # deploys nothing.
 # The deploy job deploys only while its build is current: when main's head or the newest matching release changed
 # since the build, it skips the deploy with a notice, so an older build never replaces a newer site. The next Pages
-# run deploys; a change that starts no Release run (a pin merge with GITHUB_TOKEN, a release published by hand) waits
-# for it or for a manual run.
+# run deploys; a change that starts no Release run (a release published by hand) waits for it or for a manual run.
 # /next/ carries a robots noindex tag on every page and no sitemap; the root sitemap comes from the release build.
 # On a deploy both builds get the release tag in SITE_RELEASE_TAG. No concurrency here: the caller owns it, and a group
 # keyed on github.workflow would be the caller's own.

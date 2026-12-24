@@ -8,8 +8,8 @@
 # to the default allowlist. Settings not named here are left as they are.
 
 defaults:
-  # PATCH /repos/{owner}/{repo}: squash only with the title as the commit, branches deleted after merge, auto-merge for
-  # pin-auto-merge.yml, and no wiki or classic projects (none of the repositories uses either).
+  # PATCH /repos/{owner}/{repo}: squash only with the title as the commit, branches deleted after merge, auto-merge
+  # allowed, and no wiki or classic projects (none of the repositories uses either).
   repo:
     has_issues: true
     has_wiki: false
@@ -52,7 +52,7 @@ defaults:
     enabled: true
     allowed_actions: selected
     sha_pinning_required: true
-  allowlist: ['amannn/action-semantic-pull-request@*', 'crate-ci/typos@*', 'dependabot/fetch-metadata@*', 'zizmorcore/zizmor-action@*']
+  allowlist: ['amannn/action-semantic-pull-request@*', 'crate-ci/typos@*', 'zizmorcore/zizmor-action@*']
   # The status checks the default-branch ruleset requires (source GitHub Actions); CodeQL is its code scanning rule.
   required_checks: [check]
   # Rulesets by name. A ruleset's rules are compared by type and by each parameter named here; parameters GitHub adds

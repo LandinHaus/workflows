@@ -3,7 +3,7 @@
   <img src="https://raw.githubusercontent.com/LandinHaus/brand/main/workflows/workflows-light.svg" width="360" alt="workflows">
 </picture>
 
-Shared GitHub Actions workflows that give a repository its pull-request gates, CodeQL scanning, release-please, npm publishing, Pages deploys and automatic merging of its own pin updates. A repository calls them by full commit SHA from an immutable release, so a CI change is made once here and reaches every caller as a Dependabot pull request.
+Shared GitHub Actions workflows that give a repository its pull-request gates, CodeQL scanning, release-please, npm publishing and Pages deploys. A repository calls them by full commit SHA from an immutable release, so a CI change is made once here and reaches every caller as a Dependabot pull request.
 
 | Workflow | What it does | Caller grants |
 |---|---|---|
@@ -12,7 +12,6 @@ Shared GitHub Actions workflows that give a repository its pull-request gates, C
 | `release-please.yml` | release-please with the release GitHub App token: one release pull request, then the tag and the GitHub Release | `contents: write`, `pull-requests: write`, `issues: write` |
 | `release-pr.yml` | tells the caller whether a release pull request changes only versions and changelogs, so its heavy jobs can skip ([Release pull requests](docs/ci-conventions.md#release-pull-requests)) | `contents: read` |
 | `failure-issue.yml` | keeps one open issue while a workflow's scheduled or release runs fail, and closes it when a later one passes ([Scheduled run failures](docs/ci-conventions.md#scheduled-run-failures)) | `issues: write` |
-| `pin-auto-merge.yml` | turns on auto-merge for Dependabot pull requests that change only the pins of this repository by a minor or patch update, with every commit by Dependabot | `contents: write`, `pull-requests: write` |
 | `publish-npm.yml` | packs the npm packages of a release tag in one job and publishes them in a second one with provenance through npm trusted publishing, with no npm token; only the second job can publish | `contents: read`, `id-token: write` |
 | `actions/finish-release` | composite action after release-please: names the GitHub Release `<repository> v<version>` and rewrites its notes as one flat list | `contents: write` |
 | `tsconfig-standard` | the package `@landinhaus/workflows`: fails when a tracked tsconfig, or one a project reference names, is not strict or misses `noUncheckedIndexedAccess`, `noImplicitOverride` or `noFallthroughCasesInSwitch` | none, a dev dependency |
