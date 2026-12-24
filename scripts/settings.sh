@@ -309,9 +309,13 @@ fork_floor() {
 check_repo() {
   local r=$1 w keys
   # a repository made private: sweep reports it by its number and gives it the private policy; a run of this repository
-  # alone reports it here. No line names it, the header included, unless private names show.
-  case $(read_json "repos/$r" '.private') in
+  # alone reports it here. No line names it, the header included, unless private names show. An archived repository is
+  # read-only: no setting of it can change.
+  case $(read_json "repos/$r" 'if .private then true elif .archived then "archived" else .private end') in
     false) say "-- $r" ;;
+    '"archived"')
+      OWNER_STEPS=$((OWNER_STEPS + 1)); say "-- $r"; say "  owner  $r: archived, skipped: remove it from settings/github.yml"
+      return 0 ;;
     true)
       in_scope "${r%%/*}" && return 0
       OWNER_STEPS=$((OWNER_STEPS + 1))
@@ -485,10 +489,10 @@ self_test() {
     and (.rulesets["stable: no force push or delete"] | (.bypass_actors // []) == [] and (.rules | map(.type) == ["non_fast_forward","deletion"]))
     and (.rulesets["release refs: only the release App creates plugin tags"].rules | map(.type) == ["creation"])
     and (.rulesets["release refs: only the release App updates stable"].rules | map(.type) == ["update"])' <<<"$w" >/dev/null
-  # release tags v*: the release App alone creates them in eight repositories, administrators too in CedarLoom/.github
+  # release tags v*: the release App alone creates them in seven repositories, administrators too in CedarLoom/.github
   jq -e '[.repos | to_entries[] | .key as $r | .value.rulesets // {} | .[] | select(.include == ["refs/tags/v*"])
       | {r: $r, ok: (.target == "tag" and .rules == [{type: "creation"}]), by: [.bypass_actors[] | "\(.actor_type) \(.actor_id) \(.bypass_mode)"]}]
-    | all(.ok) and (map(select(.by == ["Integration 5814910 always"]) | .r) | sort) == (["cedarloom","cedarloom-cswap","cedarloom-ponytail","directory","orca-cedarloom","orca-cswap","orca-ponytail"] | map("CedarLoom/" + .)) + ["LandinHaus/workflows"]
+    | all(.ok) and (map(select(.by == ["Integration 5814910 always"]) | .r) | sort) == (["cedarloom","cedarloom-ponytail","directory","orca-cedarloom","orca-cswap","orca-ponytail"] | map("CedarLoom/" + .)) + ["LandinHaus/workflows"]
     and map(select(.by != ["Integration 5814910 always"]) | {r, by}) == [{r: "CedarLoom/.github", by: ["Integration 5814910 always","RepositoryRole 5 always"]}]' <<<"$STATE" >/dev/null
   if repo_want nobody/nothing >/dev/null 2>&1; then return 1; fi
   # the organization allowlist is the union of its repositories' allowlists, and only its own
@@ -629,6 +633,15 @@ self_test() {
   SCOPE=eikelandin/eikelandin; check_repo eikelandin/eikelandin > "$out"; [ "$OWNER_STEPS" = 1 ]; [ "$ERRORS" = 0 ]
   grep -qx "  owner  a managed repository is now private: remove it from settings/github.yml" "$out"; if grep -q 'eikelandin/eikelandin' "$out"; then return 1; fi
   SETTINGS_SHOW_PRIVATE=1 GITHUB_ACTIONS='' check_repo eikelandin/eikelandin > "$out"; grep -qx "  owner  eikelandin/eikelandin: a managed repository is now private: remove it from settings/github.yml" "$out"
+  SCOPE=""
+  # an archived managed repository is one owner step: no setting of it is read or compared; an archived private one stays unnamed
+  # shellcheck disable=SC2329 # called by check_repo
+  api() { [ "$1" = repos/o/r ] || return 1; jq -r "$3" <<<'{"private":false,"archived":true}'; }
+  OWNER_STEPS=0; check_repo o/r > "$out"; [ "$OWNER_STEPS" = 1 ]; [ "$ERRORS" = 0 ]; [ "$CHANGES" = 0 ]
+  [ "$(cat "$out")" = "$(printf '%s\n' '-- o/r' '  owner  o/r: archived, skipped: remove it from settings/github.yml')" ]
+  # shellcheck disable=SC2329 # called by check_repo
+  api() { jq -r "$3" <<<'{"private":true,"archived":true}'; }
+  SCOPE=o/r; check_repo o/r > "$out"; if grep -q 'o/r' "$out"; then return 1; fi
   SCOPE=""
   rm -f "$out"
   say "self-test ok"
