@@ -1,6 +1,6 @@
 {
   "name": "@landinhaus/workflows",
-  "version": "0.18.1",
+  "version": "0.19.0",
   "private": true,
   "description": "Checks that LandinHaus, CedarLoom, RangeFoundry and filamend repositories share, installed as a dev dependency pinned to a release tag.",
   "license": "MIT",
