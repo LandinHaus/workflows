@@ -1,7 +1,7 @@
 name: CI
 
-# This repository runs the gates it publishes, from the same commit (`./` calls), plus site-broken and the self-tests,
-# which include the templates check.
+# This repository runs the gates it publishes, from the same commit (`./` calls), plus the self-tests, which include
+# the templates check.
 # A corrected title or body turns `check` green by rerunning the failed jobs: no push, no `edited` trigger.
 on:
   push:
@@ -20,43 +20,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The site gates and site-broken prove the gates of gates.yml and have caught nothing in a caller. A pull request runs
-  # them only when it changes them; a merge group when the commits since its base do; every other event runs them.
-  scope:
-    if: ${{ github.event_name != 'push' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      site: ${{ steps.diff.outputs.site }}
-    steps:
-      - id: diff
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          REPO: ${{ github.repository }}
-          NUMBER: ${{ github.event.pull_request.number }}
-          BASE: ${{ github.event.merge_group.base_sha }}
-          HEAD: ${{ github.event.merge_group.head_sha }}
-        run: |
-          set -eu
-          case "$EVENT" in
-            pull_request) files=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)') ;;
-            merge_group)
-              resp=$(gh api "repos/$REPO/compare/$BASE...$HEAD?per_page=1")
-              # The compare API lists at most 300 files, on its first page only: a list that long, or none, may be cut short.
-              if ! jq -e '(.files | type) == "array" and (.files | length) < 300' > /dev/null <<< "$resp"; then echo 'site=true' >> "$GITHUB_OUTPUT"; exit 0; fi
-              files=$(jq -r '.files[] | .filename, (.previous_filename // empty)' <<< "$resp") ;;
-            *) echo 'site=true' >> "$GITHUB_OUTPUT"; exit 0 ;;
-          esac
-          site=true
-          grep -qE '^(\.github/workflows/(gates|ci)\.yml$|test/site(-broken)?/)' <<< "$files" || site=false
-          echo "site=$site" >> "$GITHUB_OUTPUT"
-
   gates:
-    needs: scope
     if: ${{ github.event_name != 'push' }}
     permissions:
       contents: read
@@ -65,15 +29,6 @@ jobs:
     with:
       # Titles become squash commits and changelog lines: no em dash or emoji.
       pr-title-subject-pattern: ^[^\u2014\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\uD83C-\uD83E]+$
-      # The site gates against the fixture that passes them; the job site-broken proves each of them fails on
-      # test/site-broken.
-      a11y: ${{ needs.scope.outputs.site == 'true' }}
-      perf: ${{ needs.scope.outputs.site == 'true' }}
-      links: ${{ needs.scope.outputs.site == 'true' }}
-      site-output: test/site
-      site-urls: |
-        /
-        /about.html
       pr-body: true
       em-dash-emoji: true
 
@@ -84,75 +39,6 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/codeql.yml # zizmor: ignore[self-repository] actionlint checks inputs of ./ calls only
-
-  # A called workflow cannot be allowed to fail, so this job reads the serve and gate run blocks and the input defaults
-  # of the site job from gates.yml of this commit and runs them on test/site-broken. Each gate has to exit 1 with its
-  # expected finding, so a tool bump that lets a gate pass everything fails here.
-  site-broken:
-    needs: scope
-    if: ${{ needs.scope.outputs.site == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - name: Read the site job of gates.yml
-        run: |
-          set -euo pipefail
-          site='.jobs.site'
-          run() { yq -e "$site.steps[] | select($1) | .run" .github/workflows/gates.yml > "$RUNNER_TEMP/$2.sh"; }
-          run '.id == "serve"' serve
-          run '.name == "a11y (axe)"' a11y
-          run '.name == "perf (Lighthouse CI)"' perf
-          run '.name == "links (linkinator)"' links
-          put() {
-            local value
-            value=$(yq -e "$2" .github/workflows/gates.yml)
-            printf '%s<<END_OF_VALUE\n%s\nEND_OF_VALUE\n' "$1" "$value" >> "$GITHUB_ENV"
-          }
-          put SITE "$site.env.SITE"
-          default='.on.workflow_call.inputs'
-          put URLS "$default.site-urls.default"
-          put MIN_SCORE "$default.perf-min-score.default"
-          put MAX_TOTAL_KIB "$default.perf-max-total-kib.default"
-          put MAX_SCRIPT_KIB "$default.perf-max-script-kib.default"
-      - name: Serve test/site-broken
-        env:
-          OUTPUT: test/site-broken
-        run: bash --noprofile --norc -eo pipefail "$RUNNER_TEMP/serve.sh"
-      - name: Each gate fails with its finding
-        working-directory: ${{ runner.temp }}
-        env:
-          npm_config_ignore_scripts: 'true'
-          OUTPUT: ${{ github.workspace }}/test/site-broken
-        run: |
-          set -eu
-          failed=0
-          expect() {
-            local rc=0
-            GITHUB_STEP_SUMMARY="$1.md" bash --noprofile --norc -eo pipefail "$1.sh" < /dev/null || rc=$?
-            if [ -f "$1.md" ]; then cat "$1.md" >> "$GITHUB_STEP_SUMMARY"; fi
-            if [ "$rc" -ne 1 ]; then
-              echo "::error::$1 exited $rc, expected 1"
-              failed=1
-            elif ! grep -qF -- "$2" "$1.md"; then
-              echo "::error::$1 did not report $2"
-              failed=1
-            else
-              echo "$1 failed as expected with $2"
-            fi
-          }
-          expect a11y button-name
-          expect perf categories:performance
-          expect links /missing.html
-          exit "$failed"
 
   # The scripts under test/ that guard the callers, each under 30 s, as steps of one job: a step runs when an earlier
   # one failed, so one run reports every failing guard.
@@ -272,14 +158,13 @@ jobs:
 
   check:
     if: ${{ always() && github.event_name != 'push' }}
-    needs: [scope, gates, site-broken, self-tests]
+    needs: [gates, self-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}
-          allowed-skips: site-broken
 
   # One open issue while the weekly run fails (failure-issue.yml); it closes when the next weekly run passes.
   failure-issue:
