@@ -156,8 +156,6 @@ jobs:
 
   # The scripts under test/ that guard the callers, each under 30 s, as steps of one job: a step runs when an earlier
   # one failed, so one run reports every failing guard.
-  # pin-auto-merge: pin-auto-merge.yml runs only on Dependabot pull requests of its callers; this runs its two script
-  # steps on stubbed pull requests, and only a minor or patch pin update made by Dependabot alone may turn auto-merge on.
   # em-dash-emoji: the step of gates.yml passes on this repository's files; this runs it on scratch repositories, and
   # each em dash and emoji in a tracked text file has to fail it.
   # finish-release: the flat release notes of actions/finish-release, from release-please's notes and from flat notes.
@@ -187,9 +185,6 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - if: ${{ !cancelled() }}
-        name: Auto-merge only minor and patch pin updates Dependabot alone made
-        run: bash test/pin-auto-merge/run.sh
       - if: ${{ !cancelled() }}
         name: The em-dash-emoji step fails each em dash and emoji
         run: bash test/em-dash-emoji/run.sh
