@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.19.0](https://github.com/LandinHaus/workflows/compare/v0.18.1...v0.19.0) (2026-12-24)
+
+
+### Features
+
+* **settings:** restrict who creates release tags in nine repositories ([#141](https://github.com/LandinHaus/workflows/issues/141)) ([f03e959](https://github.com/LandinHaus/workflows/commit/f03e959df7423168e6f3e8870ac24e7c55b66ea9))
+
+
+### Documentation
+
+* **conventions:** match the handbook on owner merges, new repositories and ticket size ([#139](https://github.com/LandinHaus/workflows/issues/139)) ([9b27e28](https://github.com/LandinHaus/workflows/commit/9b27e28d6fed6891f47c69694de7a118db796a18))
+
 ## [0.18.1](https://github.com/LandinHaus/workflows/compare/v0.18.0...v0.18.1) (2026-12-22)
 
 
