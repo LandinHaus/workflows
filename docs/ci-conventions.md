@@ -35,18 +35,17 @@ A check stays when it catches a fault no other job catches, or is a control the 
 | pull request title (a step of `static`) | pull requests and merge groups | release-please versions and the changelog come from the squash title; a wrong title releases nothing, silently, and a title edited after the last pull request run is caught in the queue | 4 s |
 | pull request body (`pr-body`, opt in) | pull requests not opened by a bot | caught the missing `## Risk`, `## Linked issue` and the other template headings three times, each fixed by an edit | 3 s |
 | CodeQL | every event except a merge group | required by the owner; the code scanning rule gates the pull request, not the merge group | 40 s |
-| site gates (`a11y`, `perf`, `links`, opt in) | callers that build a site | no caller has turned them on; this repository proves them on `test/site` and `test/site-broken`, only on a pull request that changes them | 69 s and 63 s |
 | `self-tests` | this repository | runs the scripts under `test/` that callers install or run, then the templates check: it fails when a template pin drifts, which starts `sync-template-pins.yml`, and runs actionlint on the templates | 21 s |
 
 There is no typos check and no tests guard. Focused and skipped tests are caught by the lint rules of each repository's own linter: `no-focused-tests` and `no-disabled-tests` of the test framework's lint plugin, or `noFocusedTests` and `noSkippedTests` in Biome. Deleting a test file is a review decision.
 
 ## Events, permissions, timeouts, concurrency
 
-- `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). There is no `edited` type: it would rerun every job on each body edit, release-please's edit of the release pull request included. The title and body checks read the live pull request from the API, so "Re-run failed jobs" after a fix turns them green without a push. Every default branch requires GitHub's merge queue, so every workflow that defines a required check, and each job its `check` needs, runs on `merge_group` too: the queue waits for a check that never reports. A push to `main` runs CodeQL only: every other job, `check` included, has `if: ${{ github.event_name != 'push' }}` (`check` with `always() &&`), since the queue already ran them on the merged tree; no ruleset requires a check on a push. The dependency review and title steps of `static` run on pull requests only, and the `pr-body` job skips on every other event and starts no runner. Both are inside `gates.yml`, so the caller's `gates` job still succeeds and needs no entry in `allowed-skips`. In a merge group the title step reads the title of the queue entry's pull request from the API (its number is in the group's branch name, `gh-readonly-queue/<base>/pr-<number>-<sha>`) and applies the same types and subject pattern, so a title edited after the last pull request run is checked before the squash commit takes it; no `edited` trigger is needed. A job that filters by changed files reads a pull request's files from the API and a merge group's from the compare of `github.event.merge_group.base_sha` and `head_sha`, as the `scope` job of this repository's `ci.yml` does. `release-pr.yml` runs on `pull_request` only, so a merge group always runs full CI, also for a release pull request. CodeQL skips on `merge_group` (section Required check). A concurrency group holds `github.event_name` beside the pull request number or `github.ref`, so a push to `main` never replaces a pending weekly run. It keeps a merge group (its own ref, `gh-readonly-queue/...`) apart from the pull request runs; `cancel-in-progress` is true on `pull_request` only, so a merge group never cancels or is cancelled by a pull request run.
+- `ci.yml` triggers on `push` to `main`, `pull_request` with types `opened, reopened, synchronize`, `merge_group`, and weekly on `schedule` (`cron: '37 5 * * 1'`, `timezone: Europe/Berlin`). There is no `edited` type: it would rerun every job on each body edit, release-please's edit of the release pull request included. The title and body checks read the live pull request from the API, so "Re-run failed jobs" after a fix turns them green without a push. Every default branch requires GitHub's merge queue, so every workflow that defines a required check, and each job its `check` needs, runs on `merge_group` too: the queue waits for a check that never reports. A push to `main` runs CodeQL only: every other job, `check` included, has `if: ${{ github.event_name != 'push' }}` (`check` with `always() &&`), since the queue already ran them on the merged tree; no ruleset requires a check on a push. The dependency review and title steps of `static` run on pull requests only, and the `pr-body` job skips on every other event and starts no runner. Both are inside `gates.yml`, so the caller's `gates` job still succeeds and needs no entry in `allowed-skips`. In a merge group the title step reads the title of the queue entry's pull request from the API (its number is in the group's branch name, `gh-readonly-queue/<base>/pr-<number>-<sha>`) and applies the same types and subject pattern, so a title edited after the last pull request run is checked before the squash commit takes it; no `edited` trigger is needed. A job that filters by changed files reads a pull request's files from the API and a merge group's from the compare of `github.event.merge_group.base_sha` and `head_sha`. `release-pr.yml` runs on `pull_request` only, so a merge group always runs full CI, also for a release pull request. CodeQL skips on `merge_group` (section Required check). A concurrency group holds `github.event_name` beside the pull request number or `github.ref`, so a push to `main` never replaces a pending weekly run. It keeps a merge group (its own ref, `gh-readonly-queue/...`) apart from the pull request runs; `cancel-in-progress` is true on `pull_request` only, so a merge group never cancels or is cancelled by a pull request run.
 - `failure-issue.yml` keeps one open issue while the weekly run fails (section Scheduled run failures).
 - The weekly run lets CodeQL apply new queries and zizmor's online audits report new advisories for pinned actions on code that did not change. GitHub turns a schedule off in a public repository after 60 days without activity (https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - Every workflow starts with `permissions: {}` and grants per job what that job needs. A called workflow can only lower the permissions its caller grants, so the caller grants the union the called jobs need (the table in the README).
-- Every job sets `timeout-minutes` (gates 5, the site gates of `gates.yml` and the `site-broken` job of `ci.yml` 20, its `self-tests` job 15, CodeQL 30, npm publish 20, release-please 10, release-pr 5, finish-release 5, sync-template-pins 5, Pages build 30 and deploy 10, Scorecard 10).
+- Every job sets `timeout-minutes` (gates 5, the `self-tests` job of `ci.yml` 15, CodeQL 30, npm publish 20, release-please 10, release-pr 5, finish-release 5, sync-template-pins 5, Pages build 30 and deploy 10, Scorecard 10).
 - Pull request runs cancel superseded runs; runs on `main` never cancel: `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`. This holds for every workflow that runs on `pull_request`, a separate `codeql.yml` included.
 - CI jobs may cache package downloads (`cache` of `actions/setup-node`, `enable-cache` of `astral-sh/setup-uv`). A workflow that publishes or deploys sets none: a pull request run can restore `main`'s cache (https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching), and zizmor's `cache-poisoning` audit flags it.
 - `actions/checkout` runs with `persist-credentials: false`.
@@ -64,7 +63,7 @@ There is no typos check and no tests guard. Focused and skipped tests are caught
 - zizmor's `dependabot-cooldown` audit asks for 7 days. `gates.yml` writes a zizmor config with 3 days when the repository has none; a repository with its own `zizmor.yml` sets `rules.dependabot-cooldown.config.days: 3` there.
 - Auto-merge turned on with `GITHUB_TOKEN` merges as `github-actions[bot]`, and GitHub starts no workflow for events caused by that token, so the pin merge itself runs no push workflow on `main`; the next push runs CI and release-please over it, and the weekly run runs CI (expected from GitHub's documentation, not yet observed).
 - The templates pin each action they share with `.github/workflows` at the same SHA, and the templates steps of the `self-tests` job of `ci.yml` fail when a template drifts. Dependabot's `github-actions` ecosystem is documented for `/` (`/.github/workflows` and root `action.yml`, https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#directories-or-directory), and cross-directory `group-by: dependency-name` skips security updates and cannot pair different subpath dependency names such as `github/codeql-action/init` and `github/codeql-action/upload-sarif`. Instead, `.github/workflows/sync-template-pins.yml` triggers via `workflow_run` after a failed `CI` run on a Dependabot pull request of this repository, applies the bumped SHAs and version comments from `.github/workflows/*.yml` to `templates/*.yml` via `scripts/sync-template-pins.mjs`, and commits them through GitHub's `createCommitOnBranch` mutation with `[dependabot skip]` in the commit body (so Dependabot can still rebase) using the release App token (`contents: write` only, required) so CI re-runs green automatically. `.github/dependabot.yml` groups `github/codeql-action*` major updates so `init` and `analyze` bump together; if a major security update ever splits them across pull requests, update the remaining subpath and `templates/scorecard.yml` together by hand.
-- Manual bumps, which Dependabot does not see: the pins of `ossf/scorecard-action` in `templates/scorecard.yml`, the actionlint, ShellCheck and pyflakes release pins and SHA-256 checksums (in `gates.yml` and in the templates steps of `self-tests` in `ci.yml`), the zizmor version (in `gates.yml`), the dev container base image digest and pinned tool versions/checksums (in `.devcontainer/Dockerfile`), and the exact npm versions of `@axe-core/cli`, `@lhci/cli` and `linkinator` that the site gates run through `npx` (in `gates.yml`), each at least 3 days old like the Dependabot cooldown.
+- Manual bumps, which Dependabot does not see: the pins of `ossf/scorecard-action` in `templates/scorecard.yml`, the actionlint, ShellCheck and pyflakes release pins and SHA-256 checksums (in `gates.yml` and in the templates steps of `self-tests` in `ci.yml`), the zizmor version (in `gates.yml`), and the dev container base image digest and pinned tool versions/checksums (in `.devcontainer/Dockerfile`), each at least 3 days old like the Dependabot cooldown.
 
 ## Inputs
 
@@ -80,15 +79,6 @@ There is no typos check and no tests guard. Focused and skipped tests are caught
 | `em-dash-emoji` | `false` | `true` fails when a tracked text file holds an em dash or an emoji (section Em dash and emoji) |
 | `em-dash-emoji-skip` | `**/CHANGELOG.md` | [git glob pathspecs](https://git-scm.com/docs/gitglossary#Documentation/gitglossary.txt-glob), one per line, of tracked files `em-dash-emoji` skips; the default skips the changelogs release-please writes |
 | `dependency-review` | `true` | dependency review on pull requests; `false` only in a private repository without GitHub Code Security (section Private repositories) |
-| `a11y` | `false` | `true` runs axe on `site-urls` of the built site and fails on a serious or critical violation (section Site gates) |
-| `perf` | `false` | `true` runs Lighthouse CI on `site-urls` of the built site and fails when a page misses a `perf-` budget |
-| `links` | `false` | `true` checks every HTML page of the built site for broken internal links |
-| `site-build-command` | empty | shell command that builds the site from the repository root, for example `npm ci --ignore-scripts && npm run build`; empty runs no build, for a site that is committed as built |
-| `site-output` | empty | folder of the built site, relative to the repository root, for example `build`; needed when `a11y`, `perf` or `links` is `true` |
-| `site-urls` | `/` | paths of the built site that `a11y` and `perf` audit, one per line, each starting with `/`, for example `/about.html` |
-| `perf-min-score` | `0.9` | lowest Lighthouse performance score, 0 to 1, of each URL (the median of 3 runs; the size budgets use the same run) |
-| `perf-max-total-kib` | `1600` | most KiB each URL transfers in all |
-| `perf-max-script-kib` | `300` | most KiB of scripts each URL transfers |
 | `pr-body` | `false` | `true` checks the body of a pull request not opened by a bot against the community template (section Pull request body) |
 
 A gates call whose titles carry no em dash and no emoji (this repository's `ci.yml` passes the same pattern):
@@ -263,38 +253,6 @@ A release workflow calls it with `subject: Release run`, which names the issue `
       # A job past its timeout-minutes ends as cancelled.
       failed: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
 ```
-
-## Site gates
-
-`a11y`, `perf` and `links` are off by default. With any of them on, the job `site` of `gates.yml` runs `site-build-command`, serves `site-output` on `127.0.0.1` with Python's `http.server`, and runs each gate that is on against it, never against a deployed site. Each gate runs when an earlier one failed, and each lists its findings in the job summary with the page, the rule or budget and a link to its explanation.
-
-- `a11y`: `@axe-core/cli` with the runner's Chrome and ChromeDriver, on each of `site-urls`. A serious or critical violation fails; moderate and minor ones do not.
-- `perf`: `@lhci/cli` (`collect` with 3 runs per URL, then `assert`), on each of `site-urls`, with the performance score and the `resource-summary` total and script transfer sizes as budgets.
-- `links`: `linkinator` on every `*.html` file under `site-output`. Every link outside the local server is skipped, so external links are not checked.
-- The server maps a path to a file: `/about.html` and `/docs/` (its `index.html`) resolve; `/about` and a folder without `index.html` answer 404. A site whose links leave out `.html` fails `links`.
-- When the server does not start, for example because port 8737 is taken, the job prints the last 50 lines of the server's output, which it writes to the runner's temporary folder, outside `site-output`.
-- The tools run through `npx` with exact versions, from the runner's temporary folder, without install scripts and on Node 24; the caller's `.npmrc` and `lighthouserc` do not apply. Their own dependencies are not pinned.
-
-A site call next to the usual gates, for a site that builds into `build`:
-
-```yaml
-jobs:
-  gates:
-    permissions: { contents: read, pull-requests: read }
-    uses: LandinHaus/workflows/.github/workflows/gates.yml@<release-sha> # <version>
-    with:
-      a11y: true
-      perf: true
-      links: true
-      site-build-command: npm ci --ignore-scripts && npm run build
-      site-output: build
-      site-urls: |
-        /
-        /docs/
-      perf-max-script-kib: 200
-```
-
-This repository's `ci.yml` runs the three gates on `test/site`, which passes them, in a pull request only when it changes `gates.yml`, `ci.yml` or `test/site*`; the job `scope` decides, and every other event runs them. `test/site-broken` fails each of them: a button without a name (axe `button-name`, critical), a link to a missing page, and a script that blocks the main thread for 3 seconds (performance score about 0.56). A called workflow cannot be allowed to fail, so the job `site-broken` of `ci.yml` reads the serve and gate run blocks and the input defaults of the job `site` from `gates.yml` of the same commit with `yq`, runs them on `test/site-broken`, and passes only when each gate exits 1 with its expected finding: `button-name` for `a11y`, the `categories:performance` score row for `perf` and `/missing.html` for `links`. `check` lists it in `needs` and allows its skip.
 
 ## Pull request body
 
