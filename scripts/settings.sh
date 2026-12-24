@@ -476,15 +476,20 @@ self_test() {
     fork_floor true '{"run_workflows_from_fork_pull_requests":true,"require_approval_for_fork_pr_workflows":true,"send_write_tokens_to_workflows":false,"send_secrets_and_variables":true}' ||
     fork_floor true '{"run_workflows_from_fork_pull_requests":true,"require_approval_for_fork_pr_workflows":true,"send_write_tokens_to_workflows":true,"send_secrets_and_variables":false}'; then return 1; fi
   fork_floor true '{"run_workflows_from_fork_pull_requests":true,"require_approval_for_fork_pr_workflows":true,"send_write_tokens_to_workflows":false,"send_secrets_and_variables":false}'
-  # the release refs of CedarLoom/cedarloom: three rulesets beside the defaults; the release App is the only bypass actor, of the
-  # two rulesets that let it create a plugin tag and update stable; the rules that forbid force pushes, deletion and a moved tag have none
+  # the release refs of CedarLoom/cedarloom: four rulesets beside the defaults; the release App is the only bypass actor, of the
+  # three rulesets that let it create a plugin tag or a release tag and update stable; the rules that forbid force pushes, deletion and a moved tag have none
   w=$(repo_want CedarLoom/cedarloom)
-  jq -e '(.rulesets | keys) == ["main","release refs: only the release App creates plugin tags","release refs: only the release App updates stable","stable: no force push or delete","tags: no move or delete"]
-    and ([.rulesets[] | select((.bypass_actors // []) | length > 0)] | length) == 2
+  jq -e '(.rulesets | keys) == ["main","release refs: only the release App creates plugin tags","release refs: only the release App creates release tags","release refs: only the release App updates stable","stable: no force push or delete","tags: no move or delete"]
+    and ([.rulesets[] | select((.bypass_actors // []) | length > 0)] | length) == 3
     and all(.rulesets[].bypass_actors // []; all(.actor_id == 5814910 and .actor_type == "Integration"))
     and (.rulesets["stable: no force push or delete"] | (.bypass_actors // []) == [] and (.rules | map(.type) == ["non_fast_forward","deletion"]))
     and (.rulesets["release refs: only the release App creates plugin tags"].rules | map(.type) == ["creation"])
     and (.rulesets["release refs: only the release App updates stable"].rules | map(.type) == ["update"])' <<<"$w" >/dev/null
+  # release tags v*: the release App alone creates them in eight repositories, administrators too in CedarLoom/.github
+  jq -e '[.repos | to_entries[] | .key as $r | .value.rulesets // {} | .[] | select(.include == ["refs/tags/v*"])
+      | {r: $r, ok: (.target == "tag" and .rules == [{type: "creation"}]), by: [.bypass_actors[] | "\(.actor_type) \(.actor_id) \(.bypass_mode)"]}]
+    | all(.ok) and (map(select(.by == ["Integration 5814910 always"]) | .r) | sort) == (["cedarloom","cedarloom-cswap","cedarloom-ponytail","directory","orca-cedarloom","orca-cswap","orca-ponytail"] | map("CedarLoom/" + .)) + ["LandinHaus/workflows"]
+    and map(select(.by != ["Integration 5814910 always"]) | {r, by}) == [{r: "CedarLoom/.github", by: ["Integration 5814910 always","RepositoryRole 5 always"]}]' <<<"$STATE" >/dev/null
   if repo_want nobody/nothing >/dev/null 2>&1; then return 1; fi
   # the organization allowlist is the union of its repositories' allowlists, and only its own
   got=$(org_allowlist RangeFoundry)
