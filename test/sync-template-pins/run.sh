@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs scripts/sync-template-pins.mjs against a fixture Dependabot branch in a scratch repository:
-# - bumping shared actions (checkout, alls-green, codeql-action/init+analyze) updates templates/ci.yml and
+# - bumping shared actions (checkout, alls-green, codeql-action/init+analyze+upload-sarif) updates templates/ci.yml and
 #   templates/scorecard.yml (including subpath upload-sarif and version comments) and leaves scorecard-action and
 #   <release-sha> placeholders untouched.
 # - applying the returned base64 additions makes the exact pin check of ci.yml pass, and a second run produces no
@@ -51,7 +51,7 @@ node -e '
   const replacements = [
     [/actions\/checkout@[0-9a-f]{40} # v[^\n]+/g, `actions/checkout@${process.argv[1]} # v7.9.0`],
     [/re-actors\/alls-green@[0-9a-f]{40} # v[^\n]+/g, `re-actors/alls-green@${process.argv[2]} # v1.9.0`],
-    [/github\/codeql-action\/(init|analyze)@[0-9a-f]{40} # v[^\n]+/g, `github/codeql-action/$1@${process.argv[3]} # v4.99.0`],
+    [/github\/codeql-action\/(init|analyze|upload-sarif)@[0-9a-f]{40} # v[^\n]+/g, `github/codeql-action/$1@${process.argv[3]} # v4.99.0`],
   ];
   for (const name of fs.readdirSync(".github/workflows").filter((f) => f.endsWith(".yml"))) {
     const file = `.github/workflows/${name}`;

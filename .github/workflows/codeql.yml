@@ -25,6 +25,10 @@ on:
         type: string
         default: ''
         description: Query suite for CodeQL, for example security-and-quality; empty runs the default suite.
+      single-job:
+        type: boolean
+        default: false
+        description: Analyze every language in one job on one runner, one after the other, in place of one job per language.
 
 permissions: {}
 
@@ -39,7 +43,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: ${{ fromJSON(inputs.languages) }}
+        # With single-job one entry that names every language, for example "actions,javascript-typescript".
+        language: ${{ inputs.single-job && fromJSON(format('["{0}"]', join(fromJSON(inputs.languages), ','))) || fromJSON(inputs.languages) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,6 +58,31 @@ jobs:
         env:
           BUILD_COMMAND: ${{ inputs.build-command }}
         run: bash -euo pipefail -c "$BUILD_COMMAND"
-      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      - id: analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
+          upload: ${{ inputs.single-job && 'never' || 'always' }}
+      # analyze gives every language of a job the same category, so each one gets the category here that its own job gives it:
+      # the results continue the ones on main, whichever way they ran. CodeQL names a result file after its own name of the
+      # language; a name missing here finds no file and fails the job.
+      - if: ${{ inputs.single-job }}
+        env:
+          LANGUAGES: ${{ inputs.languages }}
+          RESULTS: ${{ steps.analyze.outputs.sarif-output }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/codeql-results"
+          jq -r '.[]' <<< "$LANGUAGES" | while read -r language; do
+            case "$language" in
+              c-cpp) file=cpp ;;
+              java-kotlin) file=java ;;
+              javascript-typescript) file=javascript ;;
+              *) file=$language ;;
+            esac
+            jq --arg id "/language:$language/" '.runs[].automationDetails.id = $id' "$RESULTS/$file.sarif" > "$RUNNER_TEMP/codeql-results/$file.sarif"
+          done
+      - if: ${{ inputs.single-job }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/codeql-results
