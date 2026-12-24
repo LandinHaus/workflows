@@ -39,9 +39,6 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/codeql.yml # zizmor: ignore[self-repository] actionlint checks inputs of ./ calls only
-    with:
-      languages: '["actions", "javascript-typescript"]'
-      single-job: true
 
   # The scripts under test/ that guard the callers, each under 30 s, as steps of one job: a step runs when an earlier
   # one failed, so one run reports every failing guard.
