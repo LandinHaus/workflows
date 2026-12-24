@@ -177,12 +177,6 @@ repos:
           - { actor_id: 5814910, actor_type: Integration, bypass_mode: always }
         rules:
           - type: creation
-  CedarLoom/cedarloom-cswap:
-    allowlist: ['CedarLoom/.github/.github/workflows/*@*', 'LandinHaus/workflows/.github/workflows/*@*', 'LandinHaus/workflows/actions/*@*', 'googleapis/release-please-action@*', 'ossf/scorecard-action@*', 're-actors/alls-green@*']
-    environments:
-      release: ['main']
-    rulesets:
-      'release refs: only the release App creates release tags': *release_tags
   CedarLoom/cedarloom-ponytail:
     allowlist: ['CedarLoom/.github/.github/workflows/*@*', 'LandinHaus/workflows/.github/workflows/*@*', 'LandinHaus/workflows/actions/*@*', 'googleapis/release-please-action@*', 'ossf/scorecard-action@*', 're-actors/alls-green@*']
     environments:
