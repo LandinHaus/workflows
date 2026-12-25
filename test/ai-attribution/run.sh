@@ -24,10 +24,11 @@ jq -c "${!#}" "$STUB_DIR/$file"
 STUB
 chmod +x "$work/bin/gh"
 
-# run <author> <text> <commit message>: sets rc, writes $work/out
+# run <author> <text> <commit message> [commit author name] [address]: sets rc, writes $work/out
 run() {
   jq -n --arg user "$1" --arg body "$2" '{user: {login: $user}, body: $body}' > "$work/pull.json"
-  jq -n --arg message "$3" '[{sha: "0123456789abcdef", commit: {message: $message}}]' > "$work/commits.json"
+  jq -n --arg message "$3" --arg name "${4:-A Person}" --arg email "${5:-person@example.com}" \
+    '[{sha: "0123456789abcdef", commit: {message: $message, author: {name: $name, email: $email}}}]' > "$work/commits.json"
   rc=0
   STUB_DIR=$work GH_TOKEN=x REPO=o/r NUMBER=1 PATH="$work/bin:$PATH" \
     bash --noprofile --norc -eo pipefail "$work/check.sh" > "$work/out" 2>&1 || rc=$?
@@ -83,6 +84,15 @@ $by: $c <noreply@anthropic.com>
     $g with $c Code"
 run someone "$good" "$good"
 [ "$rc" = 0 ] || { echo "the passing example exited $rc"; cat "$work/out"; failed=1; }
+
+# The author of a commit: an agent account fails, a bot passes (a person passes in the example above).
+run someone 'A text' 'fix: a thing' "$c" noreply@anthropic.com
+if [ "$rc" != 1 ] || [ "$(grep -c '^::error' "$work/out")" != 1 ] ||
+  ! grep -qF "Commit 012345678 has the AI agent \"$c <noreply@anthropic.com>\" as its author. Commit it again" "$work/out"; then
+  echo "the agent author exited $rc"; cat "$work/out"; failed=1
+fi
+run someone 'A text' 'fix: a thing' 'dependabot[bot]' '49699333+dependabot[bot]@users.noreply.github.com'
+[ "$rc" = 0 ] || { echo "the bot author exited $rc"; cat "$work/out"; failed=1; }
 
 # Dependabot quotes the release notes of other projects.
 run 'dependabot[bot]' "$g with $c Code" 'chore(deps): bump a package'

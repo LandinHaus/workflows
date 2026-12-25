@@ -263,7 +263,7 @@ The error names what to add. The job reads the body from the API, so "Re-run fai
 
 ## AI attribution
 
-On every pull request, the job `static` fails when a commit message or the pull request text holds an attribution line of an AI agent: a trailer such as `Co-authored-by` that names an agent or its vendor's address, a "Generated with" line that names one, or a link or trailer of an agent's session. The squash commit takes the co-author lines of the branch commits. People, other bots, code and prose about these tools pass; Dependabot's text is not checked, because it quotes other projects. The error names the commit or the text and shows the line. Reword the commit, or edit the text and use "Re-run failed jobs". The self-test is `test/ai-attribution/run.sh`.
+On every pull request, the job `static` fails when a commit message or the pull request text holds an attribution line of an AI agent: a trailer such as `Co-authored-by` that names an agent or its vendor's address, a "Generated with" line that names one, or a link or trailer of an agent's session. It also fails when the author of a commit is an agent account. The squash commit takes the co-author lines of the branch commits and can name their authors as co-authors. People, other bots, code and prose about these tools pass; Dependabot's text is not checked, because it quotes other projects. The error names the commit or the text and shows the line or the author. Reword the commit, commit it again with your own name and address as the author, or edit the text and use "Re-run failed jobs". The self-test is `test/ai-attribution/run.sh`.
 
 ## Em dash and emoji
 

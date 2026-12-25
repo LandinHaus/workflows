@@ -172,8 +172,9 @@ jobs:
         with:
           types: ${{ inputs.pr-title-types }}
           subjectPattern: ${{ inputs.pr-title-subject-pattern }}
-      # The squash commit takes the co-author lines of the branch commits, so the messages are checked, not only the text.
-      # Both are read from the API, so a rerun sees the current text. Dependabot's text quotes the release notes of other
+      # The squash commit takes the co-author lines of the branch commits and can name their authors as co-authors, so the
+      # messages and the authors, each written as a co-author line, are checked, not only the text.
+      # All are read from the API, so a rerun sees the current text. Dependabot's text quotes the release notes of other
       # projects and is not checked. shortcut: the API lists at most 250 commits of a pull request, compare the refs if one
       # grows past that.
       - if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -187,7 +188,8 @@ jobs:
           # shellcheck disable=SC2016 # JavaScript, not shell
           {
             gh api "repos/$REPO/pulls/$NUMBER" --jq 'select(.user.login != "dependabot[bot]") | {text: (.body // "")}'
-            gh api --paginate "repos/$REPO/pulls/$NUMBER/commits?per_page=100" --jq '.[] | {sha, text: .commit.message}'
+            gh api --paginate "repos/$REPO/pulls/$NUMBER/commits?per_page=100" \
+              --jq '.[] | {sha, text: .commit.message}, {sha, author: true, text: "Co-authored-by: \(.commit.author.name) <\(.commit.author.email)>"}'
           } | node -e '
           // A name counts only when it ends there: "Claude Code" does, a person "Claude Martin" or "Codex sessions" does not.
           const names = "claude|anthropic|codex|openai|chatgpt|gpt-?\\d[\\w.]*|copilot|gemini|antigravity|jules|cursor(?:agent)?|opencode|openhands|devin|aider|windsurf|cline|grok|amp(?:code)?|sourcegraph|qwen|kimi|deepseek|ai (?:agent|assistant)";
@@ -214,8 +216,13 @@ jobs:
           const data = (s) => s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
           let found = 0;
           for (const row of require("fs").readFileSync(0, "utf8").split("\n").filter(Boolean)) {
-            const { sha, text } = JSON.parse(row);
+            const { sha, author, text } = JSON.parse(row);
             for (const line of prose(text).split("\n").filter((l) => patterns.some((p) => p.test(l)))) {
+              if (author) {
+                console.log("::error title=AI attribution::" + data("Commit " + sha.slice(0, 9) + " has the AI agent \"" + line.replace(/^[^:]*: /, "").slice(0, 300) + "\" as its author. Commit it again with your own name and address as the author, then push."));
+                found += 1;
+                continue;
+              }
               const where = sha ? "Commit " + sha.slice(0, 9) : "The text";
               const fix = sha ? "Reword the commit without this line and push the branch again."
                 : "Edit the text without this line, then use \"Re-run failed jobs\": the check reads the live text.";
