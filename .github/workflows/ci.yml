@@ -50,6 +50,8 @@ jobs:
   # failing projects.
   # pr-title: the title step of gates.yml for a merge group, on stubbed pull request titles: a valid type, scope and subject
   # passes; any other title, and a group branch without a pull request number, fail.
+  # ai-attribution: the AI attribution step of gates.yml on a stubbed pull request: every line of the failing example is
+  # reported for the commit and the text, and people, bots, code and prose about the tools pass.
   # release-pr: the check of release-pr.yml on release pull requests built in a scratch repository: versions and
   # changelogs alone are light, every other change runs full CI, and a version that does not increase fails.
   # publish-npm: only the job publish of publish-npm.yml holds id-token, and it runs no code of the repository. The packing
@@ -86,6 +88,9 @@ jobs:
       - if: ${{ !cancelled() }}
         name: The title step of gates.yml checks a merge group's pull request title
         run: bash test/pr-title/run.sh
+      - if: ${{ !cancelled() }}
+        name: The AI attribution step of gates.yml fails attribution lines only
+        run: bash test/ai-attribution/run.sh
       - if: ${{ !cancelled() }}
         name: release-pr.yml is light only for versions and changelogs
         run: bash test/release-pr/run.sh

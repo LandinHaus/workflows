@@ -261,6 +261,10 @@ With `pr-body: true`, the job `pr-body` fails a pull request whose author is not
 
 The error names what to add. The job reads the body from the API, so "Re-run failed jobs" after a fix turns it green without a push. A caller that requires `check` covers it through `gates`; without `check` the required check is `<caller job> / pr-body`, for example `gates / pr-body`.
 
+## AI attribution
+
+On every pull request, the job `static` fails when a commit message or the pull request text holds an attribution line of an AI agent: a trailer such as `Co-authored-by` that names an agent or its vendor's address, a "Generated with" line that names one, or a link or trailer of an agent's session. The squash commit takes the co-author lines of the branch commits. People, other bots, code and prose about these tools pass; Dependabot's text is not checked, because it quotes other projects. The error names the commit or the text and shows the line. Reword the commit, or edit the text and use "Re-run failed jobs". The self-test is `test/ai-attribution/run.sh`.
+
 ## Em dash and emoji
 
 With `em-dash-emoji: true`, the job `static` fails when a tracked text file holds an em dash (U+2014) or an emoji, with an error on each file, line and column. The emoji ranges are the ones the title pattern above rejects: U+2300 to U+23FF, U+2600 to U+27BF, U+2B00 to U+2BFF, the variation selector U+FE0F and U+1F000 to U+1FBFF. Files with a NUL byte or invalid UTF-8 count as binary and are skipped, as are symbolic links, submodules and the files `em-dash-emoji-skip` names. The default skips every `CHANGELOG.md`: release-please writes its breaking-change heading with an emoji.
@@ -469,7 +473,7 @@ The agents' gh token on the owner's machine carries the `workflow` scope, so an 
 
 ## Product-side tools the gates assume
 
-The gates cover workflows, em dashes and emoji, dependencies and titles. Each product repository runs its own build, test, lint and format jobs and lists them in `needs` of `check`:
+The gates cover workflows, em dashes and emoji, dependencies, titles and AI attribution. Each product repository runs its own build, test, lint and format jobs and lists them in `needs` of `check`:
 
 - pnpm workspaces for JavaScript and TypeScript, without Turborepo; affected-only runs through pnpm's filter or `dorny/paths-filter`
 - Oxlint as the linter, with import rules for boundaries and cycles, plus knip

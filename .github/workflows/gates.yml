@@ -2,7 +2,7 @@ name: Gates
 
 # Reusable: the pull-request gates every repository runs. The caller grants `contents: read` and `pull-requests: read`
 # (a called workflow can only lower them) and lists this job in `needs` of its required `check`.
-# The steps that need a pull request (dependency review, title) skip on `push` and `schedule`; on `merge_group` the
+# The steps that need a pull request (dependency review, title, AI attribution) skip on `push` and `schedule`; on `merge_group` the
 # title step checks the title of the queue entry's pull request. The body job skips outside a pull request and starts
 # no runner there.
 on:
@@ -67,8 +67,8 @@ on:
 permissions: {}
 
 jobs:
-  # actionlint, zizmor, the em dash and emoji check, dependency review and the title check share one runner: each takes
-  # under 20 s. Every step runs when an earlier one failed.
+  # actionlint, zizmor, the em dash and emoji check, dependency review, the title check and the AI attribution check share one
+  # runner: each takes under 20 s. Every step runs when an earlier one failed.
   static:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -172,6 +172,59 @@ jobs:
         with:
           types: ${{ inputs.pr-title-types }}
           subjectPattern: ${{ inputs.pr-title-subject-pattern }}
+      # The squash commit takes the co-author lines of the branch commits, so the messages are checked, not only the text.
+      # Both are read from the API, so a rerun sees the current text. Dependabot's text quotes the release notes of other
+      # projects and is not checked. shortcut: the API lists at most 250 commits of a pull request, compare the refs if one
+      # grows past that.
+      - if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        name: No AI attribution
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016 # JavaScript, not shell
+          {
+            gh api "repos/$REPO/pulls/$NUMBER" --jq 'select(.user.login != "dependabot[bot]") | {text: (.body // "")}'
+            gh api --paginate "repos/$REPO/pulls/$NUMBER/commits?per_page=100" --jq '.[] | {sha, text: .commit.message}'
+          } | node -e '
+          // A name counts only when it ends there: "Claude Code" does, a person "Claude Martin" or "Codex sessions" does not.
+          const names = "claude|anthropic|codex|openai|chatgpt|gpt-?\\d[\\w.]*|copilot|gemini|antigravity|jules|cursor(?:agent)?|opencode|openhands|devin|aider|windsurf|cline|grok|amp(?:code)?|sourcegraph|qwen|kimi|deepseek|ai (?:agent|assistant)";
+          const vendor = "(?:(?:github|google|openai|anthropic|sourcegraph|xai|an|the) )?";
+          const tail = "(?:[ -](?:code|cli|agent|ai|coding|assist|swe|connector|integration|opus|sonnet|haiku|fable|codex|gpt|pro|max|flash|mini|coder|cloud|v?\\d[\\w.]*)|\\[bot\\])*";
+          const agent = vendor + "(?:" + names + ")" + tail;
+          const domains = "anthropic\\.com|openai\\.com|cursor\\.(?:com|sh)|devin\\.ai|cognition\\.ai|aider\\.chat|ampcode\\.com|sourcegraph\\.com|opencode\\.ai|all-hands\\.dev|openhands\\.dev|windsurf\\.com|codeium\\.com|cline\\.bot|x\\.ai|deepseek\\.com|moonshot\\.(?:ai|cn)";
+          const address = "<[^<>]*@(?:[\\w-]+\\.)*(?:" + domains + ")>";
+          const account = "<(?:\\d+\\+)?(?:" + names + "|google-labs-jules)" + tail + "@users\\.noreply\\.github\\.com>";
+          const trailer = "^ {0,3}[a-z]+(?:-[a-z]+)*-(?:by|with|using) *: *";
+          const patterns = [
+            trailer + ".*(?:" + address + "|" + account + ")",
+            // Claude, Devin and Jules are also first names: with an address of their own they are people.
+            trailer + "(?!(?:claude|devin|jules) *<(?!noreply@))" + agent + " *(?:$|[<(\\[:,;.])",
+            "^(?:<\\/?[a-z][^>]*>|[\\W_])*(?:this (?:pr|pull request|commit|change) (?:was|is|has been) )?(?:automatically )?(?:generated|created|made|written|built|authored|co-?authored|assisted) (?:with|by|using) (?:the )?(?:(?:help|assistance) of )?[\\[*_]*" + agent + "(?: *$| *[\\]*_<(.,;:!]| (?:and|via|on behalf of) )",
+            "^ {0,3}(?:claude|codex|gemini|copilot|opencode|cursor|devin|jules|amp)(?:-code)?-(?:session|thread|conversation|task)(?:-(?:id|url|link))? *:",
+            "https?://(?:claude\\.ai/(?:code/session|chat/|share/)|chatgpt\\.com/(?:codex/tasks/|share/|s/|c/)|ampcode\\.com/threads/|app\\.devin\\.ai/sessions/|cursor\\.com/(?:agents|background-agent)\\?|jules\\.google\\.com/(?:task|session)|opencode\\.ai/s/|opncd\\.ai/|gemini\\.google\\.com/(?:share|app)/|g\\.co/gemini/share/|github\\.com/copilot/(?:tasks|share)/)",
+          ].map((p) => new RegExp(p, "i"));
+          // Code is no attribution: fenced blocks, indented blocks and inline code.
+          const prose = (text) => text.replace(/\r/g, "")
+            .replace(/^[ \t>]*(`{3,}|~{3,}).*\n(?:.*\n)*?[ \t>]*\1[`~]*[ \t]*$/gm, "")
+            .replace(/^(?: {4}|\t).*$/gm, "")
+            .replace(/(`+)(?!`).*?[^`]\1(?!`)/g, "CODE");
+          const data = (s) => s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+          let found = 0;
+          for (const row of require("fs").readFileSync(0, "utf8").split("\n").filter(Boolean)) {
+            const { sha, text } = JSON.parse(row);
+            for (const line of prose(text).split("\n").filter((l) => patterns.some((p) => p.test(l)))) {
+              const where = sha ? "Commit " + sha.slice(0, 9) : "The text";
+              const fix = sha ? "Reword the commit without this line and push the branch again."
+                : "Edit the text without this line, then use \"Re-run failed jobs\": the check reads the live text.";
+              console.log("::error title=AI attribution::" + data(where + " holds the AI attribution \"" + line.trim().slice(0, 300) + "\". " + fix));
+              found += 1;
+            }
+          }
+          if (found) process.exit(1);
+          console.log("No AI attribution in the commits and the text.");'
       # A merge group carries no pull request payload for the action, so the title of the queue entry's pull request
       # (its number is in the group's branch name, gh-readonly-queue/<base>/pr-<number>-<sha>) is read from the API and
       # checked the same way: type, optional scope, `!`, and the subject pattern. The squash commit takes this title.
