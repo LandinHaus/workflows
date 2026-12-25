@@ -2,7 +2,7 @@
 # Runs the step "No AI attribution" of .github/workflows/gates.yml of this commit, as the job runs it, with a stub for gh
 # that answers a pull request's text and commits. Every line of the failing example is reported, and the passing
 # example, with people, bots, code and prose about the tools, reports none. Names are joined here from parts, so that
-# this file holds no attribution. Ruby reads the workflow file.
+# this file holds no attribution, and the emoji is written as bytes for the em-dash-emoji check. Ruby reads the workflow file.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -37,6 +37,7 @@ c=Clau; c=${c}de
 x=Cod; x=${x}ex
 g=Generated
 by=Co-authored-by
+robot=$'\xf0\x9f\xa4\x96'
 failed=0
 
 bad="$by: $c Opus 5 <noreply@anthropic.com>
@@ -47,7 +48,7 @@ Assisted-by: $c:some-model
 $g-by: OpenAI $x
 $c-Session: https://example.com/1
 https://$c.ai/code/session_0123
-🤖 $g with [$c Code](https://example.com)
+$robot $g with [$c Code](https://example.com)
 _${g} by GitHub Copilot_
 <sub>Created by $x</sub>
 This PR was created with the help of $c."
