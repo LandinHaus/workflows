@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.20.0](https://github.com/LandinHaus/workflows/compare/v0.19.0...v0.20.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **pin-auto-merge:** remove the pin auto-merge workflow ([#146](https://github.com/LandinHaus/workflows/issues/146))
+* **gates:** remove the site gates that no caller uses ([#147](https://github.com/LandinHaus/workflows/issues/147))
+
+### Features
+
+* **codeql:** add an input that checks all languages on one runner ([#148](https://github.com/LandinHaus/workflows/issues/148)) ([fb1d674](https://github.com/LandinHaus/workflows/commit/fb1d67425d5a370f696bbd2a255adb9aa4b282c4))
+* **gates:** remove the site gates that no caller uses ([#147](https://github.com/LandinHaus/workflows/issues/147)) ([d6147cc](https://github.com/LandinHaus/workflows/commit/d6147cc347094d560c842ab95793118ef6c1f07e))
+* **pin-auto-merge:** remove the pin auto-merge workflow ([#146](https://github.com/LandinHaus/workflows/issues/146)) ([de702a2](https://github.com/LandinHaus/workflows/commit/de702a2c288806109f7b88406f39bc144fd40bdf))
+
 ## [0.19.0](https://github.com/LandinHaus/workflows/compare/v0.18.1...v0.19.0) (2026-12-24)
 
 
