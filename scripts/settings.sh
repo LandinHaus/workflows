@@ -95,10 +95,12 @@ ensure_enabled() {
   ensure "$1" "$2" "$3" '.enabled' "$4" api -X "$m" "$3"
 }
 
-# repo_want <repo>: the desired settings of a repository, defaults overridden by its entry; allowlists add.
+# repo_want <repo>: the desired settings of a repository, defaults overridden by its entry; allowlists add, and a ruleset
+# the entry sets to null is left out.
 repo_want() {
   jq -c --arg r "$1" '.defaults as $d | .repos[$r] as $o | if $o == null then error("\($r) is not in repos") else
-    ($d * ($o | del(.allowlist))) + {allowlist: (($d.allowlist + ($o.allowlist // [])) | unique)} end' <<<"$STATE"
+    ($d * ($o | del(.allowlist))) + {allowlist: (($d.allowlist + ($o.allowlist // [])) | unique)}
+    | .rulesets |= with_entries(select(.value != null)) end' <<<"$STATE"
 }
 # org_allowlist <org>: the union of the allowlists of the organization's repositories.
 org_allowlist() {
@@ -464,6 +466,8 @@ self_test() {
   jq -e '.required_checks == ["check"] and (.allowlist | index("crate-ci/typos@*") and index("pnpm/action-setup@*"))
     and .repo.allow_merge_commit == false and .environments.npm == ["main"]' <<<"$w" >/dev/null
   jq -e '.required_checks == ["check"]' <<<"$(repo_want CedarLoom/brand)" >/dev/null
+  # a default ruleset the entry sets to null is left out
+  jq -e '.rulesets == {}' <<<"$(repo_want CedarLoom/extension-example)" >/dev/null
   # every fork pull request from an outside contributor waits for approval: each organization and repository wants it
   jq -e '[.org_defaults * (.orgs[]), .defaults * (.repos[], (.fork_policy_only // {})[]) | .fork_approval] | all(. == "all_external_contributors")' <<<"$STATE" >/dev/null
   # and each private repository runs no fork pull request workflow unapproved; fork_policy_only holds no managed repository
@@ -489,10 +493,10 @@ self_test() {
     and (.rulesets["stable: no force push or delete"] | (.bypass_actors // []) == [] and (.rules | map(.type) == ["non_fast_forward","deletion"]))
     and (.rulesets["release refs: only the release App creates plugin tags"].rules | map(.type) == ["creation"])
     and (.rulesets["release refs: only the release App updates stable"].rules | map(.type) == ["update"])' <<<"$w" >/dev/null
-  # release tags v*: the release App alone creates them in seven repositories, administrators too in CedarLoom/.github
+  # release tags v*: the release App alone creates them in six repositories, administrators too in CedarLoom/.github
   jq -e '[.repos | to_entries[] | .key as $r | .value.rulesets // {} | .[] | select(.include == ["refs/tags/v*"])
       | {r: $r, ok: (.target == "tag" and .rules == [{type: "creation"}]), by: [.bypass_actors[] | "\(.actor_type) \(.actor_id) \(.bypass_mode)"]}]
-    | all(.ok) and (map(select(.by == ["Integration 5814910 always"]) | .r) | sort) == (["cedarloom","cedarloom-ponytail","directory","orca-cedarloom","orca-cswap","orca-ponytail"] | map("CedarLoom/" + .)) + ["LandinHaus/workflows"]
+    | all(.ok) and (map(select(.by == ["Integration 5814910 always"]) | .r) | sort) == (["cedarloom","directory","orca-cedarloom","orca-cswap","orca-ponytail"] | map("CedarLoom/" + .)) + ["LandinHaus/workflows"]
     and map(select(.by != ["Integration 5814910 always"]) | {r, by}) == [{r: "CedarLoom/.github", by: ["Integration 5814910 always","RepositoryRole 5 always"]}]' <<<"$STATE" >/dev/null
   if repo_want nobody/nothing >/dev/null 2>&1; then return 1; fi
   # the organization allowlist is the union of its repositories' allowlists, and only its own
