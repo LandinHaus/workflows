@@ -249,6 +249,34 @@ repos:
       'release refs: only the release App creates release tags': *release_tags
   RangeFoundry/.github:
     allowlist: ['LandinHaus/workflows/.github/workflows/*@*', 're-actors/alls-green@*']
+  RangeFoundry/RangeFoundry:
+    allowlist: ['googleapis/release-please-action@*']
+    environments:
+      npm: ['main']
+      release: ['main']
+    # Its one required check, `all checks`, reports on every pull request and sums up the other jobs.
+    required_checks: ['all checks']
+    # The default rules but code_scanning: the repository has no CodeQL workflow yet, so requiring CodeQL would block every
+    # pull request.
+    rulesets:
+      main:
+        rules:
+          - type: deletion
+          - type: non_fast_forward
+          - type: required_linear_history
+          - type: required_signatures
+          - type: pull_request
+            parameters:
+              required_approving_review_count: 0
+              dismiss_stale_reviews_on_push: false
+              require_code_owner_review: false
+              require_last_push_approval: false
+              required_review_thread_resolution: true
+              allowed_merge_methods: [squash]
+          - type: required_status_checks
+            parameters:
+              strict_required_status_checks_policy: false
+              do_not_enforce_on_create: false
   RangeFoundry/brand:
     allowlist: ['LandinHaus/workflows/.github/workflows/*@*', 'LandinHaus/workflows/actions/*@*', 'googleapis/release-please-action@*', 'pnpm/action-setup@*', 're-actors/alls-green@*']
     environments:
