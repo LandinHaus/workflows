@@ -52,6 +52,7 @@ jobs:
   # passes; any other title, and a group branch without a pull request number, fail.
   # release-pr: the check of release-pr.yml on release pull requests built in a scratch repository: versions and
   # changelogs alone are light, every other change runs full CI, and a version that does not increase fails.
+  # release-please: a failure while the next release pull request opens does not hold back the release of the same run.
   # publish-npm: only the job publish of publish-npm.yml holds id-token, and it runs no code of the repository. The packing
   # with a real npm and pnpm, the publish step with a stub of npm: a package that is not on npm yet fails the step after
   # every other one is published, and so does a failing package list or npm error.
@@ -89,6 +90,9 @@ jobs:
       - if: ${{ !cancelled() }}
         name: release-pr.yml is light only for versions and changelogs
         run: bash test/release-pr/run.sh
+      - if: ${{ !cancelled() }}
+        name: release-please.yml keeps a release when the next pull request fails to open
+        run: bash test/release-please/run.sh
       - if: ${{ !cancelled() }}
         name: failure-issue.yml counts a cancelled job as a failed run
         run: bash test/failure-issue/run.sh
