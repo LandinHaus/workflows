@@ -5,7 +5,8 @@
 # and plan every night, which opens or updates one drift issue (docs/ci-conventions.md, Settings as code).
 #
 # defaults hold for every repository under repos; a repository's entry overrides a key of it, and its allowlist adds
-# to the default allowlist. Settings not named here are left as they are.
+# to the default allowlist. A default ruleset it sets to null is not managed there. Settings not named here are left as
+# they are.
 
 defaults:
   # PATCH /repos/{owner}/{repo}: squash only with the title as the commit, branches deleted after merge, auto-merge
@@ -177,12 +178,6 @@ repos:
           - { actor_id: 5814910, actor_type: Integration, bypass_mode: always }
         rules:
           - type: creation
-  CedarLoom/cedarloom-ponytail:
-    allowlist: ['CedarLoom/.github/.github/workflows/*@*', 'LandinHaus/workflows/.github/workflows/*@*', 'LandinHaus/workflows/actions/*@*', 'googleapis/release-please-action@*', 'ossf/scorecard-action@*', 're-actors/alls-green@*']
-    environments:
-      release: ['main']
-    rulesets:
-      'release refs: only the release App creates release tags': *release_tags
   CedarLoom/cedarloom.github.io:
     allowlist: ['LandinHaus/workflows/.github/workflows/*@*', 're-actors/alls-green@*']
     environments:
@@ -195,6 +190,27 @@ repos:
       release: ['main']
     rulesets:
       'release refs: only the release App creates release tags': *release_tags
+  # A copy of a folder of CedarLoom/cedarloom without workflows, so it has no `check` and no CodeQL to require. The values
+  # are those set on GitHub today; a line taken out here sets the default at the merge.
+  CedarLoom/extension-example:
+    repo:
+      has_wiki: true
+      has_projects: true
+      allow_merge_commit: true
+      allow_rebase_merge: true
+      delete_branch_on_merge: false
+      squash_merge_commit_title: COMMIT_OR_PR_TITLE
+      squash_merge_commit_message: COMMIT_MESSAGES
+      allow_auto_merge: false
+    security_and_analysis:
+      secret_scanning: disabled
+      secret_scanning_push_protection: disabled
+      dependabot_security_updates: disabled
+    vulnerability_alerts: false
+    private_vulnerability_reporting: false
+    rulesets:
+      main: null
+      'tags: no move or delete': null
   CedarLoom/orca-cedarloom:
     allowlist: ['CedarLoom/.github/.github/workflows/*@*', 'LandinHaus/workflows/.github/workflows/*@*', 'LandinHaus/workflows/actions/*@*', 'googleapis/release-please-action@*', 'ossf/scorecard-action@*', 'pnpm/action-setup@*', 're-actors/alls-green@*']
     environments:
@@ -216,10 +232,6 @@ repos:
       release: ['main']
     rulesets:
       'release refs: only the release App creates release tags': *release_tags
-  CedarLoom/skills:
-    allowlist: ['LandinHaus/workflows/.github/workflows/*@*', 'LandinHaus/workflows/actions/*@*', 'googleapis/release-please-action@*', 're-actors/alls-green@*']
-    environments:
-      release: ['main']
   CedarLoom/vault:
     allowlist: ['LandinHaus/workflows/.github/workflows/*@*', 'LandinHaus/workflows/actions/*@*', 'googleapis/release-please-action@*', 'pnpm/action-setup@*', 're-actors/alls-green@*']
     environments:
@@ -282,6 +294,29 @@ repos:
     environments:
       npm: ['main']
       release: ['main']
+  # Its one workflow deploys the site; it has no `check` and no CodeQL. As in CedarLoom/extension-example, the values are
+  # those set on GitHub today.
+  RangeFoundry/rangefoundry.github.io:
+    environments:
+      github-pages: ['main']
+    repo:
+      has_wiki: true
+      has_projects: true
+      allow_merge_commit: true
+      allow_rebase_merge: true
+      delete_branch_on_merge: false
+      squash_merge_commit_title: COMMIT_OR_PR_TITLE
+      squash_merge_commit_message: COMMIT_MESSAGES
+      allow_auto_merge: false
+    security_and_analysis:
+      secret_scanning: disabled
+      secret_scanning_push_protection: disabled
+      dependabot_security_updates: disabled
+    vulnerability_alerts: false
+    private_vulnerability_reporting: false
+    rulesets:
+      main: null
+      'tags: no move or delete': null
   eikelandin/.github:
     allowlist: ['LandinHaus/workflows/.github/workflows/*@*', 're-actors/alls-green@*']
   eikelandin/eikelandin:
