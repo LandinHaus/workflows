@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.20.1](https://github.com/LandinHaus/workflows/compare/v0.20.0...v0.20.1) (2026-12-26)
+
+
+### Bug fixes
+
+* **ci:** a failed GitHub read stops the drift, title and body steps ([#152](https://github.com/LandinHaus/workflows/issues/152)) ([0f029ac](https://github.com/LandinHaus/workflows/commit/0f029acc704c7e3d67c906d90d8d88fe64bd2c72))
+* **release:** publish a release when the next release pull request fails to open ([#153](https://github.com/LandinHaus/workflows/issues/153)) ([533f5bb](https://github.com/LandinHaus/workflows/commit/533f5bb2d56e7af796625686ca935495605288f3))
+
 ## [0.20.0](https://github.com/LandinHaus/workflows/compare/v0.19.0...v0.20.0) (2026-12-25)
 
 
