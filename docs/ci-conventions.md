@@ -45,7 +45,7 @@ There is no typos check and no tests guard. Focused and skipped tests are caught
 - `failure-issue.yml` keeps one open issue while the weekly run fails (section Scheduled run failures).
 - The weekly run lets CodeQL apply new queries and zizmor's online audits report new advisories for pinned actions on code that did not change. GitHub turns a schedule off in a public repository after 60 days without activity (https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - Every workflow starts with `permissions: {}` and grants per job what that job needs. A called workflow can only lower the permissions its caller grants, so the caller grants the union the called jobs need (the table in the README).
-- Every job sets `timeout-minutes` (gates 5, the `self-tests` job of `ci.yml` 15, CodeQL 30, npm publish 20, release-please 10, release-pr 5, finish-release 5, sync-template-pins 5, Pages build 30 and deploy 10, Scorecard 10).
+- Every job sets `timeout-minutes` (gates 5, the `self-tests` job of `ci.yml` 15, CodeQL 30, npm pack 20 and publish 10, release-please 10, release-pr 5, failure-issue 5, finish-release 5, sync-template-pins 5, settings plan 15, drift 5 and apply 20, Pages build 30 and deploy 10, Scorecard 10).
 - Pull request runs cancel superseded runs; runs on `main` never cancel: `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`. This holds for every workflow that runs on `pull_request`, a separate `codeql.yml` included.
 - CI jobs may cache package downloads (`cache` of `actions/setup-node`, `enable-cache` of `astral-sh/setup-uv`). A workflow that publishes or deploys sets none: a pull request run can restore `main`'s cache (https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching), and zizmor's `cache-poisoning` audit flags it.
 - `actions/checkout` runs with `persist-credentials: false`.
@@ -279,7 +279,7 @@ A repository installs it as a dev dependency pinned to a release tag, without a 
 npm install --save-dev --save-exact github:LandinHaus/workflows#v<version>
 ```
 
-Its `typecheck` script runs `tsconfig-standard` before `tsc`. The package holds no dependencies, so the consumer's lockfile gains one entry. `test/tsconfig-standard/run.sh` runs the bin on passing and failing projects, and the job `tsconfig-standard` of `ci.yml` runs it.
+Its `typecheck` script runs `tsconfig-standard` before `tsc`. The package holds no dependencies, so the consumer's lockfile gains one entry. `test/tsconfig-standard/run.sh` runs the bin on passing and failing projects, and the job `self-tests` of `ci.yml` runs it.
 
 ## Release pull requests
 
@@ -331,7 +331,7 @@ The caller grants `contents: read`. Each workflow with heavy jobs calls it once 
 - Never gate a caller job whose inner job names are required checks, such as `gates`: its skipped run reports under the caller job's name only.
 - Never gate CodeQL. A ruleset's code scanning rule blocks a pull request whose head has no CodeQL analysis, a light release pull request included.
 
-This repository's `ci.yml` runs `test/release-pr/run.sh`, which reads the step from `release-pr.yml` of the same commit and runs it on release pull requests built in a scratch repository. It passes only when versions and changelogs alone are light, every other change runs full CI, and a version that does not increase or lacks its changelog heading fails. `check` lists it in `needs`.
+This repository's `ci.yml` runs `test/release-pr/run.sh`, which reads the step from `release-pr.yml` of the same commit and runs it on release pull requests built in a scratch repository. It passes only when versions and changelogs alone are light, every other change runs full CI, and a version that does not increase or lacks its changelog heading fails. It is a step of the job `self-tests`, which `check` lists in `needs`.
 
 ## Community templates
 
@@ -362,7 +362,7 @@ The script replaces `.github/pull_request_template.md` and `.github/ISSUE_TEMPLA
 - An empty `environment` runs the job in no environment, as before the input existed: the OIDC token carries the same claims as a job without the key (no `environment` claim, a `sub` with the ref) and no deployment is created (observed in run 47076589823; GitHub's documentation does not say what an empty name does).
 - First publish of a new package: npm adds a trusted publisher only to a package that exists (https://docs.npmjs.com/cli/v11/commands/npm-trust), so the owner publishes its first version by hand (`pnpm publish` in a pnpm repository, which writes `workspace:` versions out, else `npm publish`), from a checkout of its release tag, after the release run failed on it. A `publishConfig` with `provenance: true` needs `--provenance=false` on a local publish, since provenance comes only from CI. Then the owner re-runs the failed job, which finds the version on npm and passes, and sets the trusted publisher at most 2 days before the next release publishes: an unused trusted publisher expires and has to be deleted and created again (https://docs.npmjs.com/trusted-publishers). A publish that fails with an authentication error because the trusted publisher is missing or does not match is fixed by setting it and re-running the failed job of the release run.
 
-This repository's `ci.yml` runs `test/publish-npm/run.sh`, which reads `publish-npm.yml` of the same commit. It checks the permissions and steps of both jobs, packs scratch repositories with a real npm and pnpm, and runs the publish step with a stub of `npm`, so nothing is published. It passes only when every public package is packed with its versions written out, a version already on npm is skipped, a package that is not on npm yet fails the step after every other one is published, and a failing package list or an npm error other than E404 fails. `check` lists it in `needs`.
+This repository's `ci.yml` runs `test/publish-npm/run.sh`, which reads `publish-npm.yml` of the same commit. It checks the permissions and steps of both jobs, packs scratch repositories with a real npm and pnpm, and runs the publish step with a stub of `npm`, so nothing is published. It passes only when every public package is packed with its versions written out, a version already on npm is skipped, a package that is not on npm yet fails the step after every other one is published, and a failing package list or an npm error other than E404 fails. It is a step of the job `self-tests`, which `check` lists in `needs`.
 
 ## Publishing to Pages
 
