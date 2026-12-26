@@ -203,10 +203,8 @@ repos:
       squash_merge_commit_message: COMMIT_MESSAGES
       allow_auto_merge: false
     security_and_analysis:
-      secret_scanning: disabled
       secret_scanning_push_protection: disabled
       dependabot_security_updates: disabled
-    vulnerability_alerts: false
     private_vulnerability_reporting: false
     rulesets:
       main: null
@@ -309,10 +307,8 @@ repos:
       squash_merge_commit_message: COMMIT_MESSAGES
       allow_auto_merge: false
     security_and_analysis:
-      secret_scanning: disabled
       secret_scanning_push_protection: disabled
       dependabot_security_updates: disabled
-    vulnerability_alerts: false
     private_vulnerability_reporting: false
     rulesets:
       main: null
