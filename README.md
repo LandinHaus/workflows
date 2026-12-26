@@ -53,6 +53,7 @@ bash test/em-dash-emoji/run.sh
 bash test/finish-release/run.sh
 bash test/sync-template-pins/run.sh
 bash test/release-pr/run.sh
+bash test/release-please/run.sh
 bash test/publish-npm/run.sh
 ```
 

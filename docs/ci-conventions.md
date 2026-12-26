@@ -144,6 +144,8 @@ jobs:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 ```
 
+When the run created a release and then fails to open the next release pull request, the job stays green with the error in its log, so the jobs after the release run; the next run opens the pull request. Without a release that failure fails the job.
+
 A later job reads the outputs, for example `publish-npm.yml` with `tag: ${{ needs.release-please.outputs.tag }}` and `if: ${{ needs.release-please.outputs.released == 'true' }}`.
 
 A repository that creates its Release in its own job, for example with its own tag and title, runs that job first and release-please after it, which then finds the new tag and opens the next release pull request. Its own job, not `release-please.yml`, gives the version to later jobs:
