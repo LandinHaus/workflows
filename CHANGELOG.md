@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/LandinHaus/workflows/compare/v0.20.1...v0.21.0) (2026-12-30)
+
+
+### Features
+
+* **settings:** keep the merge queue of main in the settings file ([#157](https://github.com/LandinHaus/workflows/issues/157)) ([ab9d774](https://github.com/LandinHaus/workflows/commit/ab9d7741ad1ae4b39e10dc792b2da68f4be59a21))
+
 ## [0.20.1](https://github.com/LandinHaus/workflows/compare/v0.20.0...v0.20.1) (2026-12-26)
 
 
