@@ -96,11 +96,12 @@ ensure_enabled() {
 }
 
 # repo_want <repo>: the desired settings of a repository, defaults overridden by its entry; allowlists add, and a ruleset
-# the entry sets to null is left out.
+# the entry sets to null is left out, as is the merge_queue rule outside the organizations (GitHub has no queue there).
 repo_want() {
-  jq -c --arg r "$1" '.defaults as $d | .repos[$r] as $o | if $o == null then error("\($r) is not in repos") else
+  jq -c --arg r "$1" '.defaults as $d | .repos[$r] as $o | (.orgs | has($r | split("/")[0])) as $org | if $o == null then error("\($r) is not in repos") else
     ($d * ($o | del(.allowlist))) + {allowlist: (($d.allowlist + ($o.allowlist // [])) | unique)}
-    | .rulesets |= with_entries(select(.value != null)) end' <<<"$STATE"
+    | .rulesets |= with_entries(select(.value != null))
+    | if $org then . else .rulesets[].rules |= map(select(.type != "merge_queue")) end end' <<<"$STATE"
 }
 # org_allowlist <org>: the union of the allowlists of the organization's repositories.
 org_allowlist() {
@@ -504,7 +505,7 @@ self_test() {
   jq -e 'index("pnpm/action-setup@*") and index("crate-ci/typos@*") and (index("CedarLoom/.github/.github/workflows/*@*") | not)' <<<"$got" >/dev/null
   # rules: live parameters stay under wanted ones, other rule types stay, required checks fill in
   got=$(desired_rules "$(jq -c '.rulesets.main' <<<"$w")" '["check","e2e"]' <<<'{"rules":[{"type":"update"},{"type":"pull_request","parameters":{"allowed_merge_methods":["merge","squash"],"required_review_thread_resolution":false,"automatic_copilot_code_review_enabled":false}},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"checks","integration_id":15368}]}}]}')
-  jq -e '[.[].type] | sort == ["code_scanning","deletion","non_fast_forward","pull_request","required_linear_history","required_signatures","required_status_checks","update"]' <<<"$got" >/dev/null
+  jq -e '[.[].type] | sort == ["code_scanning","deletion","merge_queue","non_fast_forward","pull_request","required_linear_history","required_signatures","required_status_checks","update"]' <<<"$got" >/dev/null
   jq -e '.[] | select(.type == "pull_request") | .parameters | .allowed_merge_methods == ["squash"] and .required_review_thread_resolution and .automatic_copilot_code_review_enabled == false' <<<"$got" >/dev/null
   jq -e '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks == [{"context":"check","integration_id":15368},{"context":"e2e","integration_id":15368}]' <<<"$got" >/dev/null
   jq -e '.[] | select(.type == "deletion") | has("parameters") | not' <<<"$got" >/dev/null
@@ -513,6 +514,12 @@ self_test() {
   if rules_match "$got" "$(jq -c 'map(if .type == "pull_request" then .parameters.allowed_merge_methods = ["merge","squash"] else . end)' <<<"$got")" ||
     rules_match "$got" "$(jq -c 'map(select(.type != "code_scanning"))' <<<"$got")" ||
     rules_match "$got" "$(jq -c '. + [{"type":"creation"}]' <<<"$got")"; then return 1; fi
+  # the merge queue of main: a changed parameter or a missing rule is a difference; a personal account has no queue
+  got=$(jq -c '.rulesets.main.rules' <<<"$w")
+  jq -e '.[] | select(.type == "merge_queue") | .parameters | .merge_method == "SQUASH" and .max_entries_to_merge == 5' <<<"$got" >/dev/null
+  if rules_match "$got" "$(jq -c 'map(if .type == "merge_queue" then .parameters.max_entries_to_merge = 6 else . end)' <<<"$got")" ||
+    rules_match "$got" "$(jq -c 'map(select(.type != "merge_queue"))' <<<"$got")"; then return 1; fi
+  jq -e '.rulesets.main.rules | length > 0 and all(.type != "merge_queue")' <<<"$(repo_want eikelandin/.github)" >/dev/null
   # the tag ruleset of a repository without one: update and deletion only
   got=$(desired_rules "$(jq -c '.rulesets["tags: no move or delete"]' <<<"$w")" '["check"]' <<<'{}')
   [ "$got" = '[{"type":"update"},{"type":"deletion"}]' ]

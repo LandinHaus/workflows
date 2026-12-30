@@ -57,7 +57,8 @@ defaults:
   # The status checks the default-branch ruleset requires (source GitHub Actions); CodeQL is its code scanning rule.
   required_checks: [check]
   # Rulesets by name. A ruleset's rules are compared by type and by each parameter named here; parameters GitHub adds
-  # and rules of other types stay. `main` gets required_checks as its required status checks.
+  # and rules of other types stay. `main` gets required_checks as its required status checks. Its merge_queue rule holds in
+  # organizations only: GitHub has no merge queue for a personal account's repository, so settings.sh leaves it out there.
   rulesets:
     main:
       target: branch
@@ -83,6 +84,15 @@ defaults:
               - tool: CodeQL
                 security_alerts_threshold: all
                 alerts_threshold: errors_and_warnings
+        - type: merge_queue
+          parameters:
+            merge_method: SQUASH
+            grouping_strategy: ALLGREEN
+            min_entries_to_merge: 1
+            max_entries_to_merge: 5
+            min_entries_to_merge_wait_minutes: 5
+            max_entries_to_build: 2
+            check_response_timeout_minutes: 60
     'tags: no move or delete':
       target: tag
       include: ['~ALL']
@@ -266,8 +276,8 @@ repos:
       release: ['main']
     # Its one required check, `all checks`, reports on every pull request and sums up the other jobs.
     required_checks: ['all checks']
-    # The default rules but code_scanning: the repository has no CodeQL workflow yet, so requiring CodeQL would block every
-    # pull request.
+    # The default rules but code_scanning and merge_queue: the repository has no CodeQL workflow yet, so requiring CodeQL
+    # would block every pull request, and it has no merge queue.
     rulesets:
       main:
         rules:
