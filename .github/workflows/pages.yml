@@ -10,7 +10,8 @@ name: Pages
 # The deploy job deploys only while its build is current: when main's head or the newest matching release changed
 # since the build, it skips the deploy with a notice, so an older build never replaces a newer site. The next Pages
 # run deploys; a change that starts no Release run (a release published by hand) waits for it or for a manual run.
-# /next/ carries a robots noindex tag on every page and no sitemap; the root sitemap comes from the release build.
+# /next/ carries a robots noindex tag on every page but those in `next-indexed`, and no sitemap; the root sitemap comes
+# from the release build.
 # On a deploy both builds get the release tag in SITE_RELEASE_TAG. No concurrency here: the caller owns it, and a group
 # keyed on github.workflow would be the caller's own.
 # The build command runs repository code and may write to $GITHUB_ENV, so the deploy decision lives in a step output
@@ -38,6 +39,10 @@ on:
         type: string
         default: SITE_NEXT
         description: Name of the environment variable set to true for the build of main under /next/; the root build leaves it unset.
+      next-indexed:
+        type: string
+        default: ''
+        description: HTML files of the build of main that search engines may index, separated by spaces, relative to the output folder, for example check.html tune.html; empty keeps every page under /next/ out of search.
 
 permissions: {}
 
@@ -121,6 +126,7 @@ jobs:
         name: Put main under /next/, without search indexing
         env:
           OUTPUT: ${{ inputs.output }}
+          NEXT_INDEXED: ${{ inputs.next-indexed }}
         run: |
           set -euo pipefail
           site="root/$OUTPUT"
@@ -134,11 +140,20 @@ jobs:
           fi
           cp -R "next/$OUTPUT/." "$site/next"
           find "$site/next" -maxdepth 1 -type f -name 'sitemap*.xml*' -delete
+          # Every page but those in next-indexed.
+          pages=("$site/next" -type f -name '*.html')
+          for page in $NEXT_INDEXED; do
+            if [ ! -f "$site/next/$page" ]; then
+              echo "::error::next-indexed names $page, which the build of main does not have"
+              exit 1
+            fi
+            pages+=(! -path "$site/next/$page")
+          done
           # The first <head> tag outside an HTML comment.
-          find "$site/next" -type f -name '*.html' -exec perl -0777 -pi -e \
+          find "${pages[@]}" -exec perl -0777 -pi -e \
             's/\A(?:(?><!--.*?-->)|(?!<!--).)*?\K<head(?:\s[^>]*)?>/$&<meta name="robots" content="noindex">/is' {} +
           # A page without a <head> tag (optional in HTML) got no noindex.
-          missed=$(grep -rL --include='*.html' '<meta name="robots" content="noindex">' "$site/next" | paste -sd ' ' - || true)
+          missed=$(find "${pages[@]}" -exec grep -L '<meta name="robots" content="noindex">' {} + | paste -sd ' ' - || true)
           if [ -n "$missed" ]; then
             echo "::error::pages under /next/ without a <head> tag for noindex: $missed"
             exit 1

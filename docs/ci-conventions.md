@@ -222,6 +222,7 @@ jobs:
 | `build-command` | required | shell command that sets up and builds the site from the repository root, for example `npm ci --ignore-scripts && npm run build`; it runs with the tools of the `ubuntu-latest` runner. A deploy runs the `build-command` and `output` of `main` on the release tag too, so a tooling change on `main` deploys once a release contains it |
 | `output` | required | folder the build writes the site to, relative to the repository root, for example `build` |
 | `next-variable` | `SITE_NEXT` | name of the environment variable set to `true` for the build of `main` under `/next/`; the root build and a pull request build leave it unset, so the build sets its base path and other `/next/` settings from it |
+| `next-indexed` | empty | HTML files of the build of `main` that search engines may index, separated by spaces and relative to `output`, for example `check.html tune.html`; empty keeps every page under `/next/` out of search |
 
 ## Scheduled run failures
 
@@ -384,7 +385,7 @@ This repository's `ci.yml` runs `test/publish-npm/run.sh`, which reads `publish-
   ```
 - The deploy fails when no published release matches `tag-pattern`, and the site stays as it was. A project switches over once a release that contains its site is published.
 - On a deploy both builds get the release tag in `SITE_RELEASE_TAG`, for a version label or links to the tag's files; a build that does not deploy gets it empty.
-- `/next/` is kept out of search: every page under it gets `<meta name="robots" content="noindex">` after its `<head>` tag, and its top-level `sitemap*.xml*` files, such as `sitemap.xml.gz`, are removed. A page without a `<head>` tag, such as a site verification file, fails the deploy; a build leaves such files out when the `next-variable` is set. The root sitemap comes from the release build.
+- `/next/` is kept out of search: every page under it, except those `next-indexed` names, gets `<meta name="robots" content="noindex">` after its `<head>` tag, and its top-level `sitemap*.xml*` files, such as `sitemap.xml.gz`, are removed. A page without a `<head>` tag, such as a site verification file, fails the deploy; a build leaves such files out when the `next-variable` is set. The root sitemap comes from the release build. `next-indexed` is for a page that belongs to no release, such as a tool served from `main`; a name the build of `main` does not have fails the deploy. `test/pages/run.sh` checks this in `ci.yml`.
 - The build of `main` may not write a `next` folder into the root: the deploy fails when the release build already has one. Every build fails when it writes no `output` folder.
 - `actions/upload-pages-artifact` leaves out hidden files and folders, such as `.well-known/`.
 - The Pages build gates no merge: `needs` of `check` names only jobs of `ci.yml`.
