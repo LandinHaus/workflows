@@ -56,6 +56,8 @@ jobs:
   # publish-npm: only the job publish of publish-npm.yml holds id-token, and it runs no code of the repository. The packing
   # with a real npm and pnpm, the publish step with a stub of npm: a package that is not on npm yet fails the step after
   # every other one is published, and so does a failing package list or npm error.
+  # pages: the step of pages.yml that keeps /next/ out of search, on a small built site: every page gets the noindex tag but
+  # those next-indexed names, and a name the build does not have fails.
   # settings: the merges and comparisons of scripts/settings.sh on settings/github.yml, offline (yq of the runner).
   # templates: the pins and the actionlint of the templates, the last steps.
   self-tests:
@@ -99,6 +101,9 @@ jobs:
       - if: ${{ !cancelled() }}
         name: publish-npm.yml packs without id-token and fails when a package is not published
         run: bash test/publish-npm/run.sh
+      - if: ${{ !cancelled() }}
+        name: pages.yml keeps /next/ out of search but for the named pages
+        run: bash test/pages/run.sh
       - if: ${{ !cancelled() }}
         name: settings.sh reads settings/github.yml and compares rulesets and allowlists
         run: bash scripts/settings.sh --self-test
