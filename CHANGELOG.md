@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/LandinHaus/workflows/compare/v0.21.0...v0.22.0) (2026-12-31)
+
+
+### Features
+
+* **pages:** add an input that lets search engines index named pages of main ([#160](https://github.com/LandinHaus/workflows/issues/160)) ([4e21d79](https://github.com/LandinHaus/workflows/commit/4e21d799f3ec4d8b55c8ced353b967427cd27769))
+
 ## [0.21.0](https://github.com/LandinHaus/workflows/compare/v0.20.1...v0.21.0) (2026-12-30)
 
 
